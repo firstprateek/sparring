@@ -83,6 +83,11 @@ export class InterviewScreen {
     private readonly sendIt: () => Promise<string | null> = async () => "not available here",
     /** `publish →`: saves the pages and opens the publish sheet; resolves with an error in words when it could not. */
     private readonly publish: () => Promise<string | null> = async () => "not available here",
+    /** Optional quick actions shown inside the phone interview thread at start and at 6/6. */
+    private readonly actions?: {
+      kickoff?: () => void;
+      finish?: (to: "brief" | "article") => void;
+    },
   ) {
     els.stageBtn.addEventListener("click", () => (this.menuOpen ? this.close() : this.open()));
     els.stages.addEventListener("click", (e) => {
@@ -184,6 +189,42 @@ export class InterviewScreen {
       if (this.menuOpen) this.renderMenu();
     }
     renderTurns(this.els.thread, s.lines, interviewDone(s.covered));
+    this.renderCtas(s);
+  }
+
+  private renderCtas(s: InterviewState): void {
+    const hasChat = s.lines.some((l) => l.kind === "you" || l.kind === "coach");
+    if (!hasChat && this.actions?.kickoff && !s.offline) {
+      const box = document.createElement("div");
+      box.className = "iv-cta";
+      const p = document.createElement("p");
+      p.className = "muted mono";
+      p.textContent = "Ready when you are — the coach asks 6 focused questions to shape your brief.";
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "btn primary";
+      go.textContent = "start interview →";
+      go.addEventListener("click", () => this.actions?.kickoff?.());
+      box.append(p, go);
+      this.els.thread.append(box);
+      return;
+    }
+    if (interviewDone(s.covered) && this.actions?.finish) {
+      const box = document.createElement("div");
+      box.className = "iv-cta";
+      const brief = document.createElement("button");
+      brief.type = "button";
+      brief.className = "btn";
+      brief.textContent = "read brief →";
+      brief.addEventListener("click", () => this.actions?.finish?.("brief"));
+      const write = document.createElement("button");
+      write.type = "button";
+      write.className = "btn primary";
+      write.textContent = "start writing →";
+      write.addEventListener("click", () => this.actions?.finish?.("article"));
+      box.append(brief, write);
+      this.els.thread.append(box);
+    }
   }
 
   /** Shows or hides the confirm line under `send it`: its words, then `yes · no`. */

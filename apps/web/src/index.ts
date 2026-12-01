@@ -8,7 +8,7 @@ import "./base.css";
 import "./index.css";
 import "./guide.css";
 import type { SessionSummary } from "@microsoft/agent-host-protocol";
-import { slugProblem } from "@sparring/protocol/slug";
+import { slugProblem, uniqueSlug } from "@sparring/protocol/slug";
 import { ahp, useAhp } from "./ahp/hub.ts";
 import { ApiError, api, type Idea } from "./api.ts";
 import { BackupFoot } from "./backup.ts";
@@ -34,12 +34,16 @@ const els = {
   conn: $("conn"),
   newBtn: $<HTMLButtonElement>("new-btn"),
   newForm: $<HTMLFormElement>("new"),
+  newTitle: $<HTMLInputElement>("new-title"),
   newInput: $<HTMLInputElement>("new-slug"),
   newError: $("new-error"),
   newGo: $<HTMLButtonElement>("new-go"),
   newCancel: $<HTMLButtonElement>("new-cancel"),
+  emptyStart: $<HTMLButtonElement>("empty-start"),
   ideaForm: $<HTMLFormElement>("idea-form"),
   idea: $<HTMLInputElement>("idea"),
+  startBtn: $<HTMLButtonElement>("start-btn"),
+  saveIdeaBtn: $<HTMLButtonElement>("save-idea-btn"),
   ideaError: $("idea-error"),
   inboxSec: $("inbox-sec"),
   inbox: $("inbox"),
@@ -94,6 +98,26 @@ function row(s: SessionSummary): HTMLAnchorElement | null {
 let list: ArticleList | undefined;
 let shown = "";
 
+function takenSlugs(): Set<string> {
+  const out = new Set<string>();
+  for (const s of list?.list() ?? []) {
+    const m = metaOf(s);
+    if (m) out.add(m.slug);
+  }
+  return out;
+}
+
+function todayStamp(): string {
+  const d = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `draft-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+function titleFrom(text: string): string | undefined {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 0 && line.length <= 90 ? line : undefined;
+}
+
 function render(): void {
   if (!list) return;
   const sessions = list.list();
@@ -125,34 +149,55 @@ function renderConn(): void {
 
 // ───────────────────────────── + new article ─────────────────────────────
 
+let slugEdited = false;
+
 function openNew(): void {
+  slugEdited = false;
   els.newBtn.hidden = true;
   els.newForm.hidden = false;
   els.newError.textContent = "";
-  els.newInput.focus();
+  els.newTitle.focus();
 }
 function closeNew(): void {
+  slugEdited = false;
   els.newForm.hidden = true;
   els.newBtn.hidden = false;
+  els.newTitle.value = "";
   els.newInput.value = "";
   els.newError.textContent = "";
 }
 els.newBtn.addEventListener("click", openNew);
+els.emptyStart.addEventListener("click", () => {
+  void startQuick("");
+});
 els.newCancel.addEventListener("click", () => {
   closeNew();
   els.newBtn.focus();
 });
-wireSlugField(els.newInput, els.newError, slugProblem);
-els.newInput.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    e.preventDefault();
-    closeNew();
-    els.newBtn.focus();
-  }
+els.newTitle.addEventListener("input", () => {
+  if (slugEdited) return;
+  const t = els.newTitle.value.trim();
+  els.newInput.value = t ? uniqueSlug(t, takenSlugs(), todayStamp()) : "";
+  els.newError.textContent = "";
 });
+els.newInput.addEventListener("input", () => {
+  slugEdited = els.newInput.value.trim() !== "";
+});
+wireSlugField(els.newInput, els.newError, slugProblem);
+for (const field of [els.newTitle, els.newInput]) {
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeNew();
+      els.newBtn.focus();
+    }
+  });
+}
 els.newForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const slug = els.newInput.value.trim();
+  const title = els.newTitle.value.trim();
+  const rawSlug = els.newInput.value.trim();
+  const slug = rawSlug || uniqueSlug(title, takenSlugs(), todayStamp());
   const problem = slugProblem(slug);
   if (problem) {
     els.newError.textContent = problem;
@@ -162,7 +207,7 @@ els.newForm.addEventListener("submit", async (e) => {
   els.newGo.disabled = true;
   els.newGo.textContent = "creating…";
   try {
-    handWarnings(slug, (await api.createArticle(slug)).warnings);
+    handWarnings(slug, (await api.createArticle(slug, title ? { title } : undefined)).warnings);
     location.href = roomUrl(slug, "dump");
   } catch (err) {
     els.newError.textContent = `not created · ${failed(err)}`;
@@ -188,14 +233,27 @@ function renderInbox(items: Idea[]): void {
   els.inbox.replaceChildren(
     ...inboxRows(items, {
       check: slugProblem,
+      taken: takenSlugs,
       opened: () => guide?.retarget(),
       article: async (idea, slug) => {
         try {
-          handWarnings(slug, (await api.createArticle(slug, idea.id)).warnings);
+          const title = titleFrom(idea.text);
+          handWarnings(
+            slug,
+            (await api.createArticle(slug, { inboxId: idea.id, ...(title ? { title } : {}) })).warnings,
+          );
         } catch (err) {
           throw new Error(failed(err));
         }
         location.href = roomUrl(slug, "dump");
+      },
+      drop: async (idea) => {
+        try {
+          await api.dropIdea(idea.id);
+        } catch (err) {
+          throw new Error(failed(err));
+        }
+        await loadInbox();
       },
     }),
   );
@@ -218,12 +276,44 @@ function showIdeaError(text: string): void {
   els.ideaError.hidden = text === "";
 }
 
+async function startQuick(text: string): Promise<void> {
+  const slug = uniqueSlug(text, takenSlugs(), todayStamp());
+  const title = titleFrom(text);
+  els.idea.disabled = true;
+  els.startBtn.disabled = true;
+  els.saveIdeaBtn.disabled = true;
+  els.startBtn.textContent = "opening…";
+  showIdeaError("");
+  try {
+    handWarnings(
+      slug,
+      (
+        await api.createArticle(slug, {
+          ...(title ? { title } : {}),
+          ...(text ? { dump: text } : {}),
+        })
+      ).warnings,
+    );
+    location.href = roomUrl(slug, "dump");
+  } catch (err) {
+    showIdeaError(`not started · ${failed(err)}`);
+    els.idea.disabled = false;
+    els.startBtn.disabled = false;
+    els.saveIdeaBtn.disabled = false;
+    els.startBtn.textContent = "start writing →";
+    els.idea.focus();
+  }
+}
+
 els.idea.addEventListener("input", () => showIdeaError(""));
+els.startBtn.addEventListener("click", () => void startQuick(els.idea.value.trim()));
 els.ideaForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = els.idea.value.trim();
   if (!text) return;
   els.idea.disabled = true;
+  els.startBtn.disabled = true;
+  els.saveIdeaBtn.disabled = true;
   try {
     await api.addIdea(text);
     els.idea.value = "";
@@ -232,11 +322,16 @@ els.ideaForm.addEventListener("submit", async (e) => {
     showIdeaError(`not kept · ${failed(err)}`);
   } finally {
     els.idea.disabled = false;
+    els.startBtn.disabled = false;
+    els.saveIdeaBtn.disabled = false;
     els.idea.focus();
   }
 });
 els.idea.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    e.preventDefault();
+    void startQuick(els.idea.value.trim());
+  } else if (e.key === "Escape") {
     e.preventDefault();
     els.idea.blur();
   }
@@ -284,6 +379,7 @@ new Keys(
         { keys: "Enter", what: "open the article that has the focus" },
         { keys: "n", what: "new article" },
         { keys: "i", what: "write down an idea" },
+        { keys: "Mod+Enter", what: "start writing from the idea field" },
         { keys: "g", what: "show or hide the guide" },
         { keys: "t", what: "change the theme: auto, light, dark" },
       ],

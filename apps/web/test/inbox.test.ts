@@ -36,14 +36,25 @@ describe("the inbox list", () => {
       "11-06",
       "11-02",
     ]);
-    expect([...el.querySelectorAll(".inbox .go")].every((g) => g.textContent === "→ article")).toBe(true);
+    expect([...el.querySelectorAll(".inbox .go")].every((g) => g.textContent === "write →")).toBe(true);
   });
 
-  it("`→ article` asks for a slug in place and makes the article from that idea", async () => {
+  it("`write →` makes the article in one click with a deduplicated slug", async () => {
+    const article = vi.fn(async () => {});
+    const rows = inboxRows([IDEAS[1] as Idea], {
+      ...hooks(article),
+      taken: () => new Set(["the-cache-lied-for-three"]),
+    });
+    document.body.replaceChildren(...rows);
+    (document.querySelector(".go") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(article).toHaveBeenCalledWith(IDEAS[1], "the-cache-lied-for-three-2"));
+  });
+
+  it("`url…` asks for a slug in place and makes the article from that idea", async () => {
     const article = vi.fn(async () => {});
     const rows = inboxRows([IDEAS[1] as Idea], hooks(article));
     document.body.replaceChildren(...rows);
-    (document.querySelector(".go") as HTMLButtonElement).click();
+    (document.querySelector(".slug-btn") as HTMLButtonElement).click();
     const input = document.querySelector<HTMLInputElement>("form.slug input");
     expect(input).not.toBeNull();
     expect(document.activeElement).toBe(input);
@@ -52,11 +63,19 @@ describe("the inbox list", () => {
     await vi.waitFor(() => expect(article).toHaveBeenCalledWith(IDEAS[1], "cache-lied"));
   });
 
+  it("`×` drops an idea from the inbox", async () => {
+    const drop = vi.fn(async () => {});
+    const rows = inboxRows([IDEAS[1] as Idea], { ...hooks(), drop });
+    document.body.replaceChildren(...rows);
+    (document.querySelector(".drop") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(drop).toHaveBeenCalledWith(IDEAS[1]));
+  });
+
   it("shows a slug problem instead of sending it", () => {
     const article = vi.fn(async () => {});
     const rows = inboxRows([IDEAS[0] as Idea], { article, check: () => "lowercase letters, digits and -" });
     document.body.replaceChildren(...rows);
-    (document.querySelector(".go") as HTMLButtonElement).click();
+    (document.querySelector(".slug-btn") as HTMLButtonElement).click();
     (document.querySelector("form.slug input") as HTMLInputElement).value = "Bad Slug";
     (document.querySelector("form.slug") as HTMLFormElement).requestSubmit();
     expect(article).not.toHaveBeenCalled();
@@ -93,7 +112,7 @@ describe("the slug form", () => {
     });
     document.body.append(row as HTMLElement);
     if (!row) throw new Error("no row");
-    (row.querySelector(".go") as HTMLButtonElement).click();
+    (row.querySelector(".slug-btn") as HTMLButtonElement).click();
     const input = row.querySelector("input") as HTMLInputElement;
     expect(input.value).toBe("why-agents-forget-sockets");
     input.value = "Has Space";
@@ -117,7 +136,7 @@ describe("the slug form", () => {
     });
     document.body.append(row as HTMLElement);
     if (!row) throw new Error("no row");
-    (row.querySelector(".go") as HTMLButtonElement).click();
+    (row.querySelector(".slug-btn") as HTMLButtonElement).click();
     const form = row.querySelector("form") as HTMLFormElement;
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await new Promise((r) => setTimeout(r, 0));

@@ -51,9 +51,72 @@
   font-size: 13px;
   color: var(--text);
   min-width: 0;
+  max-width: min(48ch, 45vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.title-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 20ch;
+  max-width: 44ch;
+}
+.title-in {
+  flex: 1;
+  min-width: 10ch;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-family: var(--serif);
+  font-size: 14px;
+  color: var(--text);
+  padding: 4px 8px;
+}
+.coach-actions {
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ca-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.ca-topic.on {
+  color: var(--accent);
+}
+.ca-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.hb.hb.hb.primary {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
+}
+.hb.hb.hb.primary:disabled {
+  opacity: 0.55;
+  border-style: solid;
+  color: var(--bg);
+}
+.ca-more summary {
+  cursor: pointer;
+  padding: 2px 0;
+}
+.ca-more[open] .ca-row {
+  margin-top: 6px;
+}
+.menu .st-hint {
+  font-size: 12px;
 }
 .guide-slot {
   display: flex;
@@ -99,6 +162,7 @@
   padding: 12px 12px 10px;
   cursor: pointer;
   margin-bottom: -1px;
+  white-space: nowrap;
 }
 .tab.on {
   color: var(--text);
@@ -669,6 +733,12 @@
 }
 .note .span {
   color: var(--text);
+  text-align: left;
+}
+.note .span:not(:disabled):hover {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
 }
 .note .nbody {
   color: var(--muted);
@@ -702,9 +772,6 @@
 
 .note .act:disabled {
   color: var(--muted);
-}
-.note .act-edit {
-  display: none;
 }
 .note .nhint {
   margin-top: -6px;
@@ -836,6 +903,9 @@
     gap: 4px 12px;
     padding-block: 4px;
   }
+  .head .title {
+    max-width: 26ch;
+  }
   .body {
     grid-template-columns: minmax(0, 1fr);
     /* The coach keeps room for its head, a few lines and the composer, also while a guide card is open above. */
@@ -860,6 +930,15 @@
   .foot {
     flex-wrap: wrap;
     padding-block: 6px;
+  }
+}
+@media (max-width: 480px) {
+  .tabs {
+    gap: 2px;
+    overflow-x: auto;
+  }
+  .tab {
+    padding: 10px 8px 8px;
   }
 }
 /* Under the page the coach panel is short, and shorter still while a guide card is open. The composer and the
@@ -1006,7 +1085,7 @@
   display: none;
 }
 .menu {
-  width: 260px;
+  width: 288px;
 }
 .menu .flip {
   border-top: 1px solid var(--rule);

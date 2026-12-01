@@ -69,11 +69,21 @@ export function restHandler(
     const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent); // ["api", ...]
     const m = req.method;
     try {
-      if (parts[1] === "inbox" && parts.length === 2) {
-        if (m === "GET") return json(await articles.inbox());
-        if (m === "POST") {
-          const b = await body(req);
-          return json(await articles.addIdea(str(b.text, "text")), 201);
+      if (parts[1] === "inbox") {
+        if (parts.length === 2) {
+          if (m === "GET") return json(await articles.inbox());
+          if (m === "POST") {
+            const b = await body(req);
+            return json(await articles.addIdea(str(b.text, "text")), 201);
+          }
+        }
+        if (parts.length === 4 && parts[3] === "drop" && m === "POST") {
+          await body(req);
+          const id = parts[2] as string;
+          const idea = await articles.idea(id);
+          if (!idea) throw new HttpError(404, { error: "no such idea in inbox.md" });
+          await articles.takeIdea(id);
+          return json({ ok: true });
         }
       }
       if (parts[1] === "backup" && parts.length === 2 && (m === "GET" || m === "POST")) {
@@ -98,15 +108,16 @@ export function restHandler(
           }
           const inboxId =
             b.inboxId === undefined || b.inboxId === null ? undefined : str(b.inboxId, "inboxId");
+          const title = b.title === undefined || b.title === null ? undefined : str(b.title, "title");
+          const dumpArg = b.dump === undefined || b.dump === null ? undefined : str(b.dump, "dump");
           // An inbox idea becomes the dump: looked up first, taken out of inbox.md once the article exists.
           const idea = inboxId === undefined ? undefined : await articles.idea(inboxId);
           if (inboxId !== undefined && !idea) throw new HttpError(404, { error: "no such idea in inbox.md" });
-          const row = await articles.create(
-            str(b.slug, "slug"),
-            provider,
-            undefined,
-            idea ? { dump: `${idea.text}\n` } : {},
-          );
+          const dumpSeed = idea ? `${idea.text}\n` : dumpArg ? `${dumpArg.replace(/\n+$/, "")}\n` : undefined;
+          const row = await articles.create(str(b.slug, "slug"), provider, undefined, {
+            ...(dumpSeed ? { dump: dumpSeed } : {}),
+            ...(title ? { title } : {}),
+          });
           const warnings: string[] = [];
           if (idea) {
             await articles.takeIdea(idea.id).catch((e: unknown) => {

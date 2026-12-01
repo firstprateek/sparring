@@ -17,6 +17,7 @@ export interface BriefNote {
 
 export interface Snapshot {
   slug: string;
+  title?: string;
   stage: string;
   authorship: string;
   files: Record<FileName, { text: string; sha: string }>;
@@ -82,15 +83,19 @@ const enc = encodeURIComponent;
 export const api = {
   me: () => call<{ ok: true }>("GET", "/api/me"),
   login: (token: string) => call<{ ok: true }>("POST", "/api/login", { token }),
-  createArticle: (slug: string, inboxId?: string) =>
-    call<{ id: string; slug: string; warnings?: string[] }>(
-      "POST",
-      "/api/articles",
-      inboxId ? { slug, inboxId } : { slug },
-    ),
+  createArticle: (slug: string, opts?: string | { inboxId?: string; title?: string; dump?: string }) => {
+    const extra = typeof opts === "string" ? { inboxId: opts } : (opts ?? {});
+    return call<{ id: string; slug: string; warnings?: string[] }>("POST", "/api/articles", {
+      slug,
+      ...(extra.inboxId ? { inboxId: extra.inboxId } : {}),
+      ...(extra.title ? { title: extra.title } : {}),
+      ...(extra.dump ? { dump: extra.dump } : {}),
+    });
+  },
   startSession: (slug: string) => call<{ ok: true }>("POST", `/api/articles/${enc(slug)}/session`, {}),
   inbox: () => call<Idea[]>("GET", "/api/inbox"),
   addIdea: (text: string) => call<unknown>("POST", "/api/inbox", { text }),
+  dropIdea: (id: string) => call<{ ok: true }>("POST", `/api/inbox/${enc(id)}/drop`, {}),
   letter: (slug: string, id: string, action: "dismiss" | "restore") =>
     call<unknown>("POST", `/api/articles/${enc(slug)}/letter/${enc(id)}`, { action }),
   seen: (slug: string, ids: string[]) =>

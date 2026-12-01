@@ -4,16 +4,17 @@ import type { FileName } from "./api.ts";
 
 export const LEAF_HELP: Record<FileName, { help: string; placeholder: string }> = {
   dump: {
-    help: "dump · everything you think about this, in any order. Messy is fine. The coach reads it.",
+    help: "1 · Dump — jot everything you think, in any order. Messy fragments are fine.",
     placeholder: "Start typing. Fragments, lists, arguments with yourself. Blank line = new block.",
   },
   brief: {
-    help: "brief · what the article is for, in your own words. The interview fills it in; edit it freely.",
-    placeholder: "Empty until the interview. Pick interview from the stage menu, top right.",
+    help: "2 · Brief — your thesis, reader, and key quotes from the interview. Edit freely.",
+    placeholder: "Fills in as the coach interviews you — or write your thesis and reader directly.",
   },
   article: {
-    help: "article · the piece itself. You write it; the coach never edits this page. Cmd+S saves a version.",
-    placeholder: "Write the article here once the brief says what it is for.",
+    help: "3 · Article — write the piece here anytime (after a brief, or straight away). The coach never edits this page.",
+    placeholder:
+      "Start writing anytime — or jot rough notes in 1 · dump first and click start interview → in the coach panel.",
   },
 };
 
@@ -36,18 +37,15 @@ export const BUILT: ReadonlySet<Stage> = new Set<Stage>([
 ]);
 
 export const STAGE_HELP: Record<Stage, string> = {
-  ideas:
-    "Ideas: say anything to the coach and it quotes back the threads in your dump, then asks which one you mean. When the dump has something in it, pick interview from the stage menu.",
+  ideas: "Jot rough thoughts in 1 · dump, then click start interview → or find threads above.",
   interview:
-    "Interview: the coach asks about six things, one at a time: thesis, reader, evidence, counter, uncertainty and scar. Answer here. Your answers go into the brief.",
-  outline:
-    "Outline: on the article page, type a ## heading for each section with a one-line note under it. Then say anything here and the coach checks the outline against your brief: what each section gives the reader, and where the counter-argument lives. It never proposes a heading.",
+    "The coach asks about 6 things one at a time (thesis, reader, evidence, counter, uncertainty, scar) and builds your brief.",
+  outline: "Add ## headings with one-line notes in 3 · article, then click check outline above.",
   draft:
-    "Draft: write the article. The coach stays quiet until you speak. /next names the section to write; say done when it is in the file and it leaves up to five notes on it. /ask <question> parks a question at the paragraph your cursor is in. Stuck? /sendit has the coach write one draft for you to review.",
+    "Write the article yourself. Use the quick buttons above to pace sections, or /ask at any paragraph.",
   critique:
-    "Critique: type /critique and the coach reads the whole article and leaves up to ten notes, each tied to an exact phrase. A bar marks the paragraph. Change the text, disagree or dismiss each note. /reader has the coach read as the reader in your brief.",
-  polish:
-    "Polish: one pass, one kind of problem. /pass filler runs one; the others are buried-verbs, passive, repeats, topic-sentences, cut, voice, typos and tells. /queue filler repeats cut runs several while you are away. /strict howlers only, normal or every nit sets how much they flag. /quiet folds the notes away. When it reads the way you want, publish → in the stage menu (or /publish) opens the publish sheet.",
+    "Click run critique for margin notes tied to exact phrases, or read as reader to test the argument.",
+  polish: "Run focused passes one click at a time, or queue the 4 core passes. Click publish → when ready.",
 };
 
 export function stageHelp(stage: string): string {

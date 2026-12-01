@@ -17,8 +17,12 @@
   <main>
     <div id="guide-slot" class="guide-slot"></div>
     <form id="idea-form" class="ideaform">
-      <label for="idea" class="mono muted">&gt;</label>
-      <input id="idea" class="idea" type="text" autocomplete="off" placeholder="an idea in one line · Enter saves it" aria-label="Write down an idea" aria-describedby="idea-error">
+      <label for="idea" class="mono muted" title="Quick start">&gt;</label>
+      <input id="idea" class="idea" type="text" autocomplete="off" placeholder="An idea or working title…" aria-label="Write down an idea or working title" aria-describedby="idea-error">
+      <div class="idea-actions">
+        <button type="button" id="start-btn" class="btn primary">start writing →</button>
+        <button type="submit" id="save-idea-btn" class="btn">save idea</button>
+      </div>
     </form>
     <span id="idea-error" class="mono err idea-error" role="alert" hidden></span>
 
@@ -32,13 +36,23 @@
     <section class="list" aria-labelledby="articles-h">
       <h2 id="articles-h" class="mono muted">articles</h2>
       <div id="articles"></div>
-      <p id="empty" class="mono muted" hidden>no articles yet · catch an idea above, or + new article</p>
+      <div id="empty" class="empty-card" hidden>
+        <p class="empty-title">Write with a coach in the margin.</p>
+        <ol class="empty-steps muted">
+          <li><strong>Dump</strong> — jot rough notes in any order.</li>
+          <li><strong>Spar</strong> — let the coach interview you or critique your draft (it never edits your page).</li>
+          <li><strong>Publish</strong> — ship a clean Markdown PR when ready.</li>
+        </ol>
+        <button type="button" id="empty-start" class="btn primary">+ start a blank draft</button>
+      </div>
       <p id="list-error" class="mono err" role="alert"></p>
       <button type="button" id="new-btn" class="hb pill">+ new article</button>
       <form id="new" class="slug new" hidden>
-        <label for="new-slug" class="help">new article · name it in lowercase words and hyphens · it becomes the folder and the URL</label>
+        <label for="new-title" class="help">new article · give it a working title (optional)</label>
+        <input id="new-title" class="new-title" type="text" autocomplete="off" placeholder="e.g. Why closing a laptop breaks coding agents">
         <div class="slug-row">
-          <input id="new-slug" class="mono" name="slug" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="like closed-laptop" aria-describedby="new-error">
+          <label for="new-slug" class="mono muted">url slug</label>
+          <input id="new-slug" class="mono" name="slug" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="auto-generated-from-title" aria-describedby="new-error">
           <button type="submit" id="new-go" class="btn primary">create article</button>
           <button type="button" id="new-cancel" class="btn">cancel</button>
         </div>

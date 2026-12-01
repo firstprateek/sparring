@@ -126,6 +126,17 @@ html.iv-on #room {
   gap: 14px;
   overscroll-behavior: contain;
 }
+.iv .iv-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+}
+.iv .iv-cta p {
+  flex-basis: 100%;
+  margin: 0 0 2px;
+}
 .iv .turn {
   grid-template-columns: 40px minmax(0, 1fr);
   gap: 10px;

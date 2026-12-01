@@ -177,7 +177,8 @@ main {
 .ideaform {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   margin: 0;
 }
 .ideaform label {
@@ -185,7 +186,7 @@ main {
 }
 .idea {
   flex: 1;
-  min-width: 0;
+  min-width: 18ch;
   background: var(--bg);
   border: 1px solid var(--rule);
   border-radius: 4px;
@@ -195,6 +196,57 @@ main {
   line-height: 1.5;
   color: var(--text);
   padding: 9px 12px;
+}
+.idea-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: none;
+}
+.empty-card {
+  margin: 6px 0 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.empty-title {
+  margin: 0;
+  font-size: 17px;
+  color: var(--text);
+}
+.empty-steps {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 15px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.empty-steps strong {
+  font-weight: 400;
+  color: var(--text);
+}
+.new-title {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  outline: 0;
+  font-family: var(--serif);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  padding: 7px 10px;
+}
+.new-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .idea::placeholder {
   color: var(--muted);
@@ -230,20 +282,14 @@ main {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.inbox .go {
+.inbox-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: none;
-  padding: 12px 0;
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--muted);
 }
-.inbox .go:hover {
-  color: var(--text);
-}
-.inbox:hover .go,
-.inbox .go:focus-visible {
-  color: var(--accent);
+.inbox-err {
+  flex-basis: 100%;
 }
 .slug {
   flex: 1 1 100%;
@@ -275,6 +321,20 @@ main {
 .slug-row input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+#empty:not([hidden]) ~ #new-btn {
+  display: none;
+}
+@media (max-width: 520px) {
+  header.bar #head-line {
+    display: none;
+  }
+  .inbox .text {
+    flex: 1 1 calc(100% - 4rem);
+  }
+  .inbox-acts {
+    margin-left: auto;
+  }
 }
 @media (max-width: 480px) {
   .row .top {

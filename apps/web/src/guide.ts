@@ -56,7 +56,7 @@ export const STEPS: readonly Step[] = [
   },
   {
     title: "Turn it into an article",
-    body: "Click → article next to the idea. Sparring suggests a name made of lowercase words and hyphens; it becomes the article's folder and URL. Then click create article.",
+    body: "Click write → next to the idea (or use url… to pick a custom URL slug first).",
     where: "articles",
     target: ".inbox .go, .inbox .slug .primary",
     done: (f) => f.where === "room",
@@ -83,9 +83,9 @@ export const STEPS: readonly Step[] = [
   },
   {
     title: "Start the interview",
-    body: "Open the stage menu at the top right, pick interview and confirm with yes. From now on the coach asks the questions.",
+    body: "Click start interview → in the coach panel (or open the stage menu at the top right and pick interview). From now on the coach asks the questions.",
     where: "room",
-    target: "#stage-btn",
+    target: "#stage-btn, .coach-actions",
     done: (f) => f.stage === "interview" || (f.covered ?? 0) > 0,
   },
   {
@@ -229,9 +229,8 @@ export class Guide {
     this.card.setAttribute("aria-live", "polite");
     slot.append(this.card);
     button?.addEventListener("click", () => {
-      this.set({ open: !this.state.open || this.state.small, small: false });
+      this.set({ open: !this.state.open || this.state.small, small: false, seen: true });
     });
-    if (!this.state.seen) this.set({ open: true, seen: true });
     window.addEventListener("storage", (e) => {
       if (e.key !== KEY) return;
       this.state = loadState();

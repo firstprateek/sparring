@@ -37,9 +37,11 @@ describe("guide steps", () => {
 });
 
 describe("the guide card", () => {
-  it("opens by itself the first time only, and remembers where it is", () => {
+  it("stays closed until opened, and remembers where it is", () => {
     const btn = document.createElement("button");
     const g = new Guide("articles", btn);
+    expect(document.querySelector(".guide")?.hasAttribute("hidden")).toBe(true);
+    btn.click();
     expect(document.querySelector(".guide")?.hasAttribute("hidden")).toBe(false);
     g.update({ where: "articles", ideas: 1 });
     expect(loadState()).toMatchObject({ open: true, seen: true, step: 1 });
@@ -55,7 +57,9 @@ describe("the guide card", () => {
     const idea = document.createElement("input");
     idea.id = "idea";
     document.body.append(idea);
-    new Guide("articles", null);
+    const btn = document.createElement("button");
+    new Guide("articles", btn);
+    btn.click();
     expect(idea.classList.contains("guide-target")).toBe(true);
     document.body.replaceChildren();
     new Guide("room", null);

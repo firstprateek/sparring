@@ -11,11 +11,17 @@
 <div class="sp" id="room">
   <header class="mono head">
     <a href="/" class="muted back">← articles</a>
-    <span id="slug" class="title"></span>
+    <button type="button" id="slug" class="hb title" title="Rename article"></button>
+    <form id="title-form" class="title-form" hidden>
+      <input id="title-in" class="title-in" type="text" maxlength="300" placeholder="Article title" aria-label="Article title">
+      <button type="submit" class="btn primary">save</button>
+      <button type="button" id="title-cancel" class="btn">cancel</button>
+    </form>
     <span class="spacer"></span>
     <button type="button" id="guide-btn" class="hb guide-btn">guide</button>
     <span id="mode-tag" class="muted mode-tag" hidden></span>
     <a id="pr-link" href="/" class="hb pr-link" title="This article has a pull request. Opens the publish sheet." hidden>PR</a>
+    <button type="button" id="head-publish" class="hb pub-head" title="Open the publish sheet">publish →</button>
     <button type="button" id="stage-btn" class="btn stage" aria-haspopup="true" aria-expanded="false" aria-controls="stage-menu">stage · <span id="stage-word"></span> ▾</button>
     <div id="stage-menu" class="menu mono" hidden></div>
   </header>
@@ -25,9 +31,9 @@
   <div class="body" id="body">
     <main class="page">
       <nav class="tabs mono" aria-label="Pages of this article">
-        <button type="button" class="tab off" data-leaf="dump">dump</button>
-        <button type="button" class="tab off" data-leaf="brief">brief</button>
-        <button type="button" class="tab on" data-leaf="article" aria-current="true">article</button>
+        <button type="button" class="tab off" data-leaf="dump" title="1 · Rough thoughts, fragments, and notes">1 · dump</button>
+        <button type="button" class="tab off" data-leaf="brief" title="2 · Thesis, reader, and arc from the interview">2 · brief</button>
+        <button type="button" class="tab on" data-leaf="article" aria-current="true" title="3 · The article draft">3 · article</button>
       </nav>
       <p id="leaf-help" class="help leaf-help"></p>
       <div class="scroll" id="page-scroll">
@@ -58,6 +64,7 @@
           <div id="notes-list" class="notes-list"></div>
         </div>
       </section>
+      <div id="coach-actions" class="coach-actions" hidden></div>
       <div class="turns-head mono muted" aria-hidden="true">conversation</div>
       <div id="turns" class="turns" aria-live="polite"></div>
       <div class="comp-wrap">
@@ -94,7 +101,7 @@
   <header class="mono iv-head">
     <a href="/" class="muted back" aria-label="Back to articles">←</a>
     <span id="iv-title" class="muted iv-title"></span>
-    <button type="button" class="t stage-count" id="iv-stage-btn" aria-expanded="false" aria-controls="iv-menu"><span id="iv-stage-word"></span> ▾</button>
+    <button type="button" class="hb stage-count" id="iv-stage-btn" aria-expanded="false" aria-controls="iv-menu"><span id="iv-stage-word"></span> ▾</button>
   </header>
 
   <div class="imenu mono" id="iv-menu" hidden>

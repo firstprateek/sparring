@@ -283,7 +283,7 @@ export class Articles {
     slug: string,
     provider?: string,
     id: string = randomUUID(),
-    seed: { dump?: string } = {},
+    seed: { dump?: string; title?: string } = {},
   ): Promise<ArticleRow> {
     const problem = slugProblem(slug);
     if (problem) throw new HttpError(400, { error: problem });
@@ -293,10 +293,11 @@ export class Articles {
     const folder = join(this.dir, slug);
     if (existsSync(folder))
       throw new HttpError(409, { error: `${slug} is already a folder in the writing repo` });
+    const cleanTitle = (seed.title ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
     const commit = await this.git.serial(async () => {
       await mkdir(folder);
       for (const f of FILES) await writeFile(join(folder, `${f}.md`), f === "dump" ? (seed.dump ?? "") : "");
-      const meta = { title: "", description: "", date: "", answers: ["", "", ""] };
+      const meta = { title: cleanTitle, description: "", date: "", answers: ["", "", ""] };
       await writeFile(join(folder, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
       await this.git.raw(["add", "--", slug]);
       await this.git.raw(["commit", "-q", "-m", `new article ${slug}`, "--", slug]);
@@ -1130,8 +1131,10 @@ export class Articles {
     const resume = this.resumeFor(row, comments);
     this.db.run("UPDATE articles SET last_opened_at = ? WHERE id = ?", now(), row.id);
     const commit = (await this.git.run(["rev-parse", "HEAD"])).stdout.trim();
+    const { title } = await this.meta(slug);
     return {
       slug,
+      title,
       stage: row.stage,
       authorship: row.authorship,
       files,

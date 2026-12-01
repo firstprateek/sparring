@@ -412,6 +412,43 @@ export class Page {
       prev.focus();
       prev.setSelectionRange(at, at);
       this.onInput(this.text());
+    } else if (e.key === "ArrowUp" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      if (ta.value.slice(0, pos).includes("\n")) return;
+      const all = this.blocks();
+      const prev = all[all.indexOf(ta) - 1];
+      if (!prev) return;
+      e.preventDefault();
+      prev.focus();
+      prev.setSelectionRange(prev.value.length, prev.value.length);
+    } else if (e.key === "ArrowDown" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      if (ta.value.slice(pos).includes("\n")) return;
+      const all = this.blocks();
+      const next = all[all.indexOf(ta) + 1];
+      if (!next) return;
+      e.preventDefault();
+      next.focus();
+      next.setSelectionRange(0, 0);
+    } else if (e.key === "ArrowLeft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && pos === 0) {
+      const all = this.blocks();
+      const prev = all[all.indexOf(ta) - 1];
+      if (!prev) return;
+      e.preventDefault();
+      prev.focus();
+      prev.setSelectionRange(prev.value.length, prev.value.length);
+    } else if (
+      e.key === "ArrowRight" &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      pos === ta.value.length
+    ) {
+      const all = this.blocks();
+      const next = all[all.indexOf(ta) + 1];
+      if (!next) return;
+      e.preventDefault();
+      next.focus();
+      next.setSelectionRange(0, 0);
     }
   }
 }

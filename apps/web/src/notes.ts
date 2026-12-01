@@ -378,7 +378,12 @@ export class NotesView {
     card.append(head);
 
     if (live) {
-      card.append(el("p", "span", `"${n.span}"`));
+      const spanEl = el("button", "t span", `"${n.span}"`);
+      spanEl.type = "button";
+      spanEl.dataset.act = "jump";
+      spanEl.disabled = v.stale;
+      spanEl.title = v.stale ? "the text this note quotes is gone" : "jump to this phrase in the article";
+      card.append(spanEl);
       const body = el("p", "nbody");
       body.append(...bodyNodes(n.body));
       card.append(body);

@@ -240,4 +240,59 @@ describe("the interview screen", () => {
     expect($("word").textContent).toBe("offline");
     expect($("btn").classList.contains("muted")).toBe(true);
   });
+
+  it("shows start interview CTA when empty and finish CTAs at 6/6", () => {
+    document.body.innerHTML = `
+      <div id="iv" hidden>
+        <span id="title"></span><button id="btn"><span id="word"></span> ▾</button>
+        <div id="menu" hidden><ul id="stages"></ul><button id="sendit">send it</button><div id="line" hidden></div><button id="publish">publish →</button><p id="err" hidden></p></div>
+        <div id="sheet"><span id="topics"></span><button id="fold">▾</button><div id="body"><div id="thread"></div></div></div>
+      </div>`;
+    const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+    const kickoff = vi.fn();
+    const finish = vi.fn();
+    const iv = new InterviewScreen(
+      {
+        root: $("iv"),
+        title: $("title"),
+        stageBtn: $<HTMLButtonElement>("btn"),
+        stageWord: $("word"),
+        menu: $("menu"),
+        stages: $("stages"),
+        sendit: $<HTMLButtonElement>("sendit"),
+        senditLine: $("line"),
+        publish: $<HTMLButtonElement>("publish"),
+        menuError: $("err"),
+        topics: $("topics"),
+        sheet: $("sheet"),
+        sheetBtn: $<HTMLButtonElement>("fold"),
+        sheetBody: $("body"),
+        thread: $("thread"),
+      },
+      () => null,
+      async () => null,
+      async () => null,
+      { kickoff, finish },
+    );
+    iv.set({ slug: "s", stage: "interview", covered: [], offline: false, lines: [] });
+    iv.show(true);
+    const start = [...$("thread").querySelectorAll("button")].find(
+      (b) => b.textContent === "start interview →",
+    );
+    start?.click();
+    expect(kickoff).toHaveBeenCalledOnce();
+
+    iv.set({
+      slug: "s",
+      stage: "interview",
+      covered: ALL,
+      offline: false,
+      lines: [{ kind: "coach", text: "Done.", at: undefined, streaming: false }],
+    });
+    const write = [...$("thread").querySelectorAll("button")].find(
+      (b) => b.textContent === "start writing →",
+    );
+    write?.click();
+    expect(finish).toHaveBeenCalledWith("article");
+  });
 });

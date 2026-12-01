@@ -33,3 +33,19 @@ export function suggestSlug(text: string, maxWords = 5, maxLength = 40): string 
   if (!out && words[0]) out = words[0].slice(0, maxLength);
   return out === "index" ? "index-1" : out;
 }
+
+/**
+ * Picks a valid, unused slug from `base` (falling back to `fallback` when `base` has no letters or digits),
+ * appending `-2`, `-3`, ... if `taken` already contains it.
+ */
+export function uniqueSlug(base: string, taken: ReadonlySet<string>, fallback = "draft"): string {
+  const cleanFallback = suggestSlug(fallback) || "draft";
+  const stem = suggestSlug(base) || cleanFallback;
+  if (!taken.has(stem)) return stem;
+  for (let n = 2; ; n++) {
+    const suffix = `-${n}`;
+    const trimmed = stem.slice(0, SLUG_MAX - suffix.length).replace(/-+$/, "") || "draft";
+    const candidate = `${trimmed}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}

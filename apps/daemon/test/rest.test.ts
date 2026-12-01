@@ -196,6 +196,23 @@ describe("the inbox", () => {
     );
     expect(existsSync(join(dir, "other"))).toBe(false);
   });
+
+  it("drops an inbox idea with POST /api/inbox/:id/drop and accepts optional title + dump on create", async () => {
+    const idea = (await (await call("POST", "/api/inbox", { text: "drop me" })).json()) as { id: string };
+    expect((await call("POST", `/api/inbox/${idea.id}/drop`, {})).status).toBe(200);
+    expect((await call("POST", `/api/inbox/${idea.id}/drop`, {})).status).toBe(404);
+    expect((await (await call("GET", "/api/inbox")).json()) as unknown[]).toEqual([]);
+
+    const res = await call("POST", "/api/articles", {
+      slug: "quick-start",
+      title: "Quick Start",
+      dump: "First rough thought",
+    });
+    expect(res.status).toBe(201);
+    expect(readFileSync(join(dir, "quick-start", "dump.md"), "utf8")).toBe("First rough thought\n");
+    const snap = (await (await call("GET", "/api/articles/quick-start")).json()) as { title?: string };
+    expect(snap.title).toBe("Quick Start");
+  });
 });
 
 describe("letter lines", () => {

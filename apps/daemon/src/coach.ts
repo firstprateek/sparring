@@ -379,7 +379,9 @@ export class Coach implements AgentBackend {
       if (chat && row.chat !== chat) this.articles.setChat(row.id, chat);
       return;
     }
-    const { chat } = await this.h.createSession({ session, provider: row.provider, title: row.slug });
+    const meta = await this.articles.meta(row.slug).catch(() => null);
+    const title = meta?.title.trim().slice(0, 200) || row.slug;
+    const { chat } = await this.h.createSession({ session, provider: row.provider, title });
     this.articles.setChat(row.id, chat);
   }
 
@@ -437,7 +439,9 @@ export class Coach implements AgentBackend {
   async openSession(req: OpenSessionRequest): Promise<OpenedSession> {
     const row = this.articleOfSession(req.session);
     if (!row) throw new Error(`no article for ${req.session}`);
-    return { title: row.slug, config: configFor(row), meta: { [META_KEY]: this.articles.metaFor(row) } };
+    const meta = await this.articles.meta(row.slug).catch(() => null);
+    const title = meta?.title.trim().slice(0, 200) || row.slug;
+    return { title, config: configFor(row), meta: { [META_KEY]: this.articles.metaFor(row) } };
   }
 
   async closeSession(session: string): Promise<void> {

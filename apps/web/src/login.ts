@@ -13,24 +13,47 @@ function build(onDone: () => void): HTMLElement {
   wrap.className = "login-page";
   const form = document.createElement("form");
   form.className = "login mono";
+  const heading = document.createElement("h1");
+  heading.className = "login-title";
+  heading.textContent = "Sign in to your Sparring server";
   const label = document.createElement("label");
   label.htmlFor = "login-token";
   label.className = "muted";
   label.textContent = "token or one-time code";
+  const row = document.createElement("div");
+  row.className = "login-row";
   const input = document.createElement("input");
   input.id = "login-token";
   input.type = "password";
   input.autocomplete = "current-password";
   input.spellcheck = false;
   input.required = true;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "hb";
+  toggle.textContent = "show";
+  toggle.setAttribute("aria-pressed", "false");
+  toggle.setAttribute("aria-label", "Show token or code");
+  toggle.addEventListener("click", () => {
+    const shown = input.type === "text";
+    input.type = shown ? "password" : "text";
+    toggle.textContent = shown ? "show" : "hide";
+    toggle.setAttribute("aria-pressed", String(!shown));
+    toggle.setAttribute("aria-label", shown ? "Show token or code" : "Hide token or code");
+  });
   const button = document.createElement("button");
   button.type = "submit";
   button.className = "btn primary";
   button.textContent = "log in";
+  row.append(input, toggle, button);
   const status = document.createElement("span");
   status.className = "err status";
   status.setAttribute("role", "alert");
-  form.append(label, input, button, status);
+  const hint = document.createElement("p");
+  hint.className = "help login-help";
+  hint.textContent =
+    "Run pnpm login-code on your server for a 10-minute code, or paste the token from ~/.sparring/config.json.";
+  form.append(heading, label, row, status, hint);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const token = input.value.trim();

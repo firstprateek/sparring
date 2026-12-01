@@ -158,7 +158,7 @@ function menu(flip = vi.fn(async (_to: string) => null as string | null)) {
 
 describe("the stage menu", () => {
   it("offers send it under the stages, with its confirm line; yes makes the call and closes the menu", async () => {
-    const { m, $, q, flip, settle } = menu();
+    const { m, $, q, pick, flip, settle } = menu();
     m.set("outline", [], false, false, "coached");
     $<HTMLButtonElement>("b").click();
     expect(q("[data-flip]")?.textContent).toBe("send it");
@@ -168,10 +168,11 @@ describe("the stage menu", () => {
       "the coach writes the draft from dump.md and brief.md·what is on the page moves to the shelfyesno",
     );
     expect(document.activeElement).toBe(q('[data-act="yes"]'));
-    // the stage confirm and the send-it confirm never show together
+    // clicking a stage switches immediately in one click
     q<HTMLButtonElement>('[data-stage="critique"]')?.click();
-    expect($("m").querySelectorAll(".pend")).toHaveLength(1);
-    expect(q(".pend")?.textContent).toContain("advance to critique");
+    expect(pick).toHaveBeenCalledWith("critique");
+    expect($("m").hidden).toBe(true);
+    $<HTMLButtonElement>("b").click();
     q<HTMLButtonElement>("[data-flip]")?.click();
     expect($("m").querySelectorAll(".pend")).toHaveLength(1);
     // no backs out

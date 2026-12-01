@@ -13,7 +13,16 @@ export const SENDIT_ASK = [
 export const COACHED_ASK = ["discard the coach's draft", "your page comes back from the shelf"];
 
 type Authorship = "coached" | "drafted";
-type Pending = { kind: "stage"; stage: Stage } | { kind: "flip" } | null;
+type Pending = { kind: "flip" } | null;
+
+const STAGE_HINT: Record<Stage, string> = {
+  ideas: "rough thoughts",
+  interview: "6 questions → brief",
+  outline: "section plan",
+  draft: "write sections",
+  critique: "full-draft notes",
+  polish: "style & line passes",
+};
 
 export class StageMenu {
   private stage = "";
@@ -76,7 +85,6 @@ export class StageMenu {
     this.offline = offline;
     if (authorship !== this.authorship && this.pending?.kind === "flip") this.pending = null;
     this.authorship = authorship;
-    if (this.pending?.kind === "stage" && this.pending.stage === stage) this.pending = null;
     this.word.textContent = this.offline
       ? "offline"
       : drafting
@@ -130,12 +138,16 @@ export class StageMenu {
     const pick = t.closest<HTMLElement>("[data-stage]");
     if (pick) {
       const s = pick.dataset.stage as Stage;
-      this.pending = s === this.stage ? null : { kind: "stage", stage: s };
-      this.error = "";
-      this.render();
-      this.menu
-        .querySelector<HTMLElement>(this.pending ? '[data-act="yes"]' : `[data-stage="${s}"]`)
-        ?.focus();
+      if (s === this.stage) {
+        this.close();
+        return;
+      }
+      this.pending = null;
+      const err = this.pick(s);
+      if (err) {
+        this.error = err;
+        this.render();
+      } else this.close();
       return;
     }
     if (t.closest("[data-flip]")) {
@@ -157,13 +169,7 @@ export class StageMenu {
       return;
     }
     const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
-    if (act === "yes" && this.pending?.kind === "stage") {
-      const err = this.pick(this.pending.stage);
-      if (err) {
-        this.error = err;
-        this.render();
-      } else this.close();
-    } else if (act === "yes" && this.pending?.kind === "flip" && !this.flipping) {
+    if (act === "yes" && this.pending?.kind === "flip" && !this.flipping) {
       this.flipping = true;
       this.error = "";
       this.render();
@@ -174,11 +180,10 @@ export class StageMenu {
         if (this.isOpen()) this.render();
       } else if (this.isOpen()) this.close(false);
     } else if (act === "no") {
-      const wasFlip = this.pending?.kind === "flip";
       this.pending = null;
       this.error = "";
       this.render();
-      this.menu.querySelector<HTMLElement>(wasFlip ? "[data-flip]" : `[data-stage="${this.stage}"]`)?.focus();
+      this.menu.querySelector<HTMLElement>("[data-flip]")?.focus();
     }
   }
 
@@ -189,7 +194,12 @@ export class StageMenu {
       b.type = "button";
       b.className = `t it ${s === this.stage ? "text" : "muted"}`;
       b.dataset.stage = s;
-      b.textContent = stageLabel(s, this.covered);
+      const name = document.createElement("span");
+      name.textContent = stageLabel(s, this.covered);
+      const hint = document.createElement("span");
+      hint.className = "muted st-hint";
+      hint.textContent = ` · ${STAGE_HINT[s]}`;
+      b.append(name, hint);
       if (s === this.stage) b.setAttribute("aria-current", "true");
       kids.push(b);
       if (s === "interview") {
@@ -204,8 +214,13 @@ export class StageMenu {
         kids.push(topics);
       }
     }
-    if (this.pending?.kind === "stage")
-      kids.push(this.confirm([`advance to ${this.pending.stage}`], "not sent"));
+    if (this.error) {
+      const err = document.createElement("span");
+      err.className = "err pend";
+      err.setAttribute("role", "alert");
+      err.textContent = `not sent · ${this.error}`;
+      kids.push(err);
+    }
 
     const flip = document.createElement("button");
     flip.type = "button";

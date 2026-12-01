@@ -1,6 +1,6 @@
-// The inbox on Articles: the ideas from `GET /api/inbox`, newest first, each with `→ article`, which asks for a
-// slug in place and makes the article from the idea. Everything is set with textContent.
-import { suggestSlug } from "@sparring/protocol/slug";
+// The inbox on Articles: the ideas from `GET /api/inbox`, newest first. Each row has one-click `write →`
+// (auto-slugged), `url…` to edit the slug first, and `×` to drop it. Everything is set with textContent.
+import { suggestSlug, uniqueSlug } from "@sparring/protocol/slug";
 import type { Idea } from "./api.ts";
 
 /** `11-06` from an ISO date or timestamp; anything else is shown as it came. */
@@ -15,34 +15,99 @@ export function sortIdeas(items: readonly Idea[]): Idea[] {
 }
 
 export interface InboxHooks {
-  /** `→ article` was submitted with a slug. Resolves when the article exists; rejects with words to show. */
+  /** Creates the article from the idea and slug. Resolves when it exists; rejects with words to show. */
   article: (idea: Idea, slug: string) => Promise<void>;
+  /** Removes the idea from the inbox. */
+  drop?: (idea: Idea) => Promise<void>;
+  /** Slugs already taken by existing articles, so 1-click `write →` avoids collisions. */
+  taken?: () => ReadonlySet<string>;
   /** The slug form opened (the guide points at its button). */
   opened?: () => void;
   /** Checks a slug before it goes out; returns the problem in words, or null. */
   check: (slug: string) => string | null;
 }
 
-/** One `.inbox` row per idea: date, text and `→ article`. */
+/** One `.inbox` row per idea: date, text, `write →`, `url…`, and `×`. */
 export function inboxRows(items: readonly Idea[], hooks: InboxHooks): HTMLDivElement[] {
   return sortIdeas(items).map((idea) => {
     const row = document.createElement("div");
     row.className = "inbox";
     row.dataset.id = idea.id;
+
+    const acts = document.createElement("span");
+    acts.className = "inbox-acts";
+
     const go = document.createElement("button");
     go.type = "button";
     go.className = "hb go";
-    go.textContent = "→ article";
-    go.addEventListener("click", () => {
+    go.textContent = "write →";
+    go.addEventListener("click", async () => {
+      const slug = uniqueSlug(idea.text, hooks.taken?.() ?? new Set());
+      go.disabled = true;
+      custom.disabled = true;
+      if (drop) drop.disabled = true;
+      go.textContent = "opening…";
+      err.textContent = "";
+      try {
+        await hooks.article(idea, slug);
+      } catch (x) {
+        err.textContent = `not created · ${x instanceof Error ? x.message : String(x)}`;
+        go.disabled = false;
+        custom.disabled = false;
+        if (drop) drop.disabled = false;
+        go.textContent = "write →";
+      }
+    });
+
+    const custom = document.createElement("button");
+    custom.type = "button";
+    custom.className = "hb muted slug-btn";
+    custom.textContent = "url…";
+    custom.title = "Customize the URL slug first";
+    custom.addEventListener("click", () => {
+      err.textContent = "";
       const form = buildForm(idea, hooks, () => {
-        form.replaceWith(go);
-        go.focus();
+        form.replaceWith(acts);
+        custom.focus();
       });
-      go.replaceWith(form);
+      acts.replaceWith(form);
       form.querySelector("input")?.focus();
       hooks.opened?.();
     });
-    row.append(span(ideaDate(idea.date), "mono muted date"), span(idea.text, "text"), go);
+
+    acts.append(go, custom);
+
+    let drop: HTMLButtonElement | undefined;
+    if (hooks.drop) {
+      const onDrop = hooks.drop;
+      drop = document.createElement("button");
+      drop.type = "button";
+      drop.className = "hb muted drop";
+      drop.textContent = "×";
+      drop.title = "Remove from inbox";
+      drop.setAttribute("aria-label", "Remove idea");
+      drop.addEventListener("click", async () => {
+        if (!drop) return;
+        go.disabled = true;
+        custom.disabled = true;
+        drop.disabled = true;
+        err.textContent = "";
+        try {
+          await onDrop(idea);
+        } catch (x) {
+          err.textContent = `not removed · ${x instanceof Error ? x.message : String(x)}`;
+          go.disabled = false;
+          custom.disabled = false;
+          drop.disabled = false;
+        }
+      });
+      acts.append(drop);
+    }
+
+    const err = span("", "mono err inbox-err");
+    err.setAttribute("role", "alert");
+
+    row.append(span(ideaDate(idea.date), "mono muted date"), span(idea.text, "text"), acts, err);
     return row;
   });
 }

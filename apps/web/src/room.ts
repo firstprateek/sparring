@@ -42,6 +42,7 @@ import { checkOutgoing } from "./actions.ts";
 import { ahp, useAhp } from "./ahp/hub.ts";
 import { ApiError, api, type BriefNote, type FileName, type Snapshot } from "./api.ts";
 import { adoptBrief, briefNotesOf, quoteMarks, renderQuotes } from "./brief.ts";
+import { CoachActions } from "./coach-actions.ts";
 import { Composer } from "./composer.ts";
 import { setBeforeRestart } from "./desktop.ts";
 import { provOf, renderQuietBlock, revealStep, tagText } from "./drafted.ts";
@@ -80,7 +81,12 @@ const params = new URLSearchParams(location.search);
 const slug = params.get("slug") ?? "";
 const askedLeaf = params.get("leaf");
 const els = {
-  slug: $("slug"),
+  slug: $<HTMLButtonElement>("slug"),
+  titleForm: $<HTMLFormElement>("title-form"),
+  titleIn: $<HTMLInputElement>("title-in"),
+  titleCancel: $<HTMLButtonElement>("title-cancel"),
+  headPublish: $<HTMLButtonElement>("head-publish"),
+  coachActions: $("coach-actions"),
   words: $("words"),
   saved: $("saved"),
   letter: $("letter"),
@@ -129,6 +135,59 @@ let draft: { commit: string; base: Baseline } | null = null;
 /** The article's authorship and whether a draft turn runs, as the session last said. */
 let mode: { authorship: string; drafting: boolean } | undefined;
 let snapAuthorship = "coached";
+let articleTitle = "";
+
+function setTitleShown(): void {
+  const shown = articleTitle || slug;
+  els.slug.textContent = shown;
+  document.title = `${shown} · Sparring`;
+}
+
+function closeTitleEdit(): void {
+  els.titleForm.hidden = true;
+  els.slug.hidden = false;
+}
+
+els.slug.addEventListener("click", () => {
+  els.titleIn.value = articleTitle;
+  els.slug.hidden = true;
+  els.titleForm.hidden = false;
+  els.titleIn.focus();
+  els.titleIn.select();
+});
+els.titleCancel.addEventListener("click", () => {
+  closeTitleEdit();
+  els.slug.focus();
+});
+els.titleIn.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeTitleEdit();
+    els.slug.focus();
+  }
+});
+els.titleForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const next = els.titleIn.value.replace(/\s+/g, " ").trim();
+  const submit = els.titleForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+  if (submit) submit.disabled = true;
+  try {
+    await api.saveMeta(slug, { title: next });
+    articleTitle = next;
+    setTitleShown();
+    closeTitleEdit();
+    problem("title", null);
+  } catch (err) {
+    problem("title", `title not saved · ${err instanceof Error ? err.message : err}`);
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+});
+els.headPublish.addEventListener("click", () => {
+  void openPublish().then((err) => {
+    if (err) problem("publish", `not opened · ${err}`);
+  });
+});
 
 const page = new Page(
   els.paras,
@@ -268,7 +327,10 @@ els.pasted.addEventListener("click", () => {
 /** The foot's tells and `pasted N`: on the article leaf only, and counted from the page as it is typed. */
 function renderTells(): void {
   // Under 760px a drafted article's foot says `N% yours` in place of the tells.
-  const show = loaded && active === "article" && !(narrow.matches && isDrafted());
+  const article = leaves.get("article")?.text ?? "";
+  const n = pastedWords();
+  const show =
+    loaded && active === "article" && !(narrow.matches && isDrafted()) && (wordCount(article) > 0 || n > 0);
   els.tellsFoot.hidden = !show;
   if (!show) {
     if (!els.tells.hidden && active !== "article") setTells(false);
@@ -276,15 +338,14 @@ function renderTells(): void {
   }
   const t = currentTells();
   const words: Record<string, string> = {
-    em: `em ${t.em}`,
-    oneSentence: `¶1 ${t.oneSentence}`,
+    em: `em-dash ${t.em}`,
+    oneSentence: `1-sent ¶ ${t.oneSentence}`,
     notXButY: `not-x-but-y ${t.notXButY}`,
   };
   for (const b of tellButtons) {
     const text = words[b.dataset.tell ?? ""] ?? "";
     if (b.textContent !== text) b.textContent = text;
   }
-  const n = pastedWords();
   const pasted = `pasted ${n}`;
   if (els.pasted.textContent !== pasted) els.pasted.textContent = pasted;
   els.pasted.disabled = n === 0;
@@ -535,6 +596,13 @@ const interview = new InterviewScreen(
   },
   () => flip("drafted"),
   () => openPublish(),
+  {
+    kickoff: () => void sendLine(ivComposer, "Ready for the interview."),
+    finish: (to) => {
+      if (sessionUri) setStage(conn, sessionUri, to === "brief" ? "outline" : "draft", stageRefused);
+      showLeaf(to);
+    },
+  },
 );
 phone.addEventListener("change", () => renderAhp());
 
@@ -571,7 +639,10 @@ const notesView = new NotesView(
       const at = page.find(note.span);
       if (at < 0) return;
       if (narrow.matches) notesView.openSheet(false);
-      page.reveal(at);
+      const block = splitBlocks(leaves.get("article")?.text ?? "")[at];
+      const idx = block?.indexOf(note.span) ?? -1;
+      if (block !== undefined && idx >= 0) page.select(block, idx, idx + note.span.length);
+      else page.reveal(at);
     },
     saveBlock: (note, text) => {
       const leaf = leaves.get("article");
@@ -609,6 +680,58 @@ els.notesBtn.addEventListener("click", () => {
     $<HTMLButtonElement>("notes-toggle").focus();
   }
 });
+
+const coachActions = new CoachActions(els.coachActions, {
+  send: (text) => void sendLine(composer, text),
+  setStage: (stage) => {
+    if (!sessionUri) {
+      problem("stage", NO_SESSION);
+      return;
+    }
+    setStage(conn, sessionUri, stage, stageRefused);
+  },
+  showLeaf: (leaf) => showLeaf(leaf),
+});
+
+function renderCoachActions(): void {
+  if (!loaded) return;
+  const meta = currentMeta();
+  const stage = stageOf(sessionUri ? conn.session(sessionUri) : undefined, meta, snapStage);
+  coachActions.set({
+    stage,
+    covered: meta?.covered ?? [],
+    dumpWords: wordCount(leaves.get("dump")?.text ?? ""),
+    articleWords: wordCount(leaves.get("article")?.text ?? ""),
+    said: seen.said,
+    running: Boolean(meta?.run) || (meta?.queued ?? 0) > 0,
+    offline: meta?.offline === true,
+    drafted: isDrafted(),
+    strictness,
+  });
+}
+
+function renderTabCounts(): void {
+  if (!loaded) return;
+  const dumpW = wordCount(leaves.get("dump")?.text ?? "");
+  const briefW = wordCount(leaves.get("brief")?.text ?? "");
+  const artW = wordCount(leaves.get("article")?.text ?? "");
+  for (const b of leafButtons) {
+    const leaf = b.dataset.leaf as FileName;
+    const text =
+      leaf === "dump"
+        ? dumpW > 0
+          ? `1 · dump · ${dumpW}w`
+          : "1 · dump"
+        : leaf === "brief"
+          ? briefW > 0
+            ? "2 · brief ✓"
+            : "2 · brief"
+          : artW > 0
+            ? `3 · article · ${artW}w`
+            : "3 · article";
+    if (b.textContent !== text) b.textContent = text;
+  }
+}
 
 const transcriptView = new Transcript(els.logList, els.log);
 /** Made once the writer is logged in, so the card never sits over the login form. */
@@ -725,9 +848,11 @@ function renderAhp(): void {
     els.quiet.hidden = !now;
   }
   renderCoachStage();
+  renderCoachActions();
   renderQueued();
   const pr = typeof meta?.prNumber === "number" ? `PR #${meta.prNumber}` : "";
   els.prLink.hidden = pr === "";
+  els.headPublish.hidden = pr !== "";
   if (pr && els.prLink.textContent !== pr) {
     els.prLink.textContent = pr;
     els.prLink.href = `/publish.html?slug=${encodeURIComponent(slug)}`;
@@ -930,6 +1055,8 @@ function renderDrafted(): void {
 /** The foot and the letter, from the active leaf and the socket. */
 function render(): void {
   updateGuide();
+  renderTabCounts();
+  renderCoachActions();
   if (loaded) renderDrafted();
   if (loaded) renderNotes();
   renderTells();
@@ -1161,6 +1288,8 @@ function onLeafChange(leaf: Leaf, commit?: string): void {
 async function load(): Promise<void> {
   const snap = await api.snapshot(slug);
   snapStage = snap.stage;
+  articleTitle = snap.title?.trim() ?? "";
+  setTitleShown();
   takeNotes(snap);
   takeDraft(snap);
   takePastes(snap.pastes);
@@ -1185,9 +1314,13 @@ async function load(): Promise<void> {
   const first: FileName =
     askedLeaf === "dump" || askedLeaf === "brief" || askedLeaf === "article"
       ? askedLeaf
-      : snap.files.article.text.trim() === "" && snap.files.dump.text.trim() !== ""
-        ? "dump"
-        : "article";
+      : snap.files.article.text.trim() !== "" ||
+          snap.authorship === "drafted" ||
+          ["outline", "draft", "critique", "polish"].includes(snap.stage)
+        ? "article"
+        : snap.files.brief.text.trim() !== "" && briefNotes.length >= 6
+          ? "brief"
+          : "dump";
   showLeaf(first);
   if (!interview.visible && !phone.matches) page.focusEnd();
 }

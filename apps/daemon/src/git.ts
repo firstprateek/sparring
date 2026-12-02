@@ -10,6 +10,14 @@ export interface GitResult {
   timedOut?: boolean;
 }
 
+export interface GitBytesResult {
+  code: number;
+  stdout: Buffer;
+  stderr: string;
+  /** The command ran out of time and was killed. */
+  timedOut?: boolean;
+}
+
 export class GitError extends Error {
   constructor(
     readonly args: string[],
@@ -56,6 +64,52 @@ function execGit(
   });
 }
 
+function execGitBytes(
+  cwd: string,
+  args: string[],
+  input?: string,
+  env?: Record<string, string>,
+  timeoutMs = 60_000,
+): Promise<GitBytesResult> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      "git",
+      args,
+      { cwd, env: gitEnv(env), encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs },
+      (err, stdout, stderr) => {
+        const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+        const timedOut = !!err && err.killed === true;
+        resolve({
+          code,
+          stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? ""),
+          stderr: Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr),
+          ...(timedOut ? { timedOut } : {}),
+        });
+      },
+    );
+    if (input !== undefined) child.stdin?.end(input);
+  });
+}
+
+async function withLockRetry<T extends { code: number; stderr: string; stdout: string | Buffer }>(
+  args: string[],
+  opts: GitOpts,
+  run: () => Promise<T>,
+): Promise<T> {
+  let result = await run();
+  for (let i = 0; i < LOCK_RETRIES && result.code !== 0 && /index\.lock/.test(result.stderr); i++) {
+    await new Promise((r) => setTimeout(r, 200 * (i + 1)));
+    result = await run();
+  }
+  if (!(opts.ok ?? [0]).includes(result.code)) {
+    throw new GitError(args, {
+      ...result,
+      stdout: Buffer.isBuffer(result.stdout) ? `<${result.stdout.length} bytes>` : result.stdout,
+    });
+  }
+  return result;
+}
+
 export interface GitOpts {
   input?: string;
   env?: Record<string, string>;
@@ -78,18 +132,24 @@ export class GitQueue {
   }
 
   /** One git command, outside the queue. Callers inside `serial` use this. */
-  async raw(args: string[], opts: GitOpts = {}) {
-    let result = await execGit(this.cwd, args, opts.input, opts.env, opts.timeoutMs);
-    for (let i = 0; i < LOCK_RETRIES && result.code !== 0 && /index\.lock/.test(result.stderr); i++) {
-      await new Promise((r) => setTimeout(r, 200 * (i + 1)));
-      result = await execGit(this.cwd, args, opts.input, opts.env, opts.timeoutMs);
-    }
-    if (!(opts.ok ?? [0]).includes(result.code)) throw new GitError(args, result);
-    return result;
+  raw(args: string[], opts: GitOpts = {}): Promise<GitResult> {
+    return withLockRetry(args, opts, () => execGit(this.cwd, args, opts.input, opts.env, opts.timeoutMs));
   }
 
   /** One git command inside the queue. */
-  run(args: string[], opts: GitOpts = {}) {
+  run(args: string[], opts: GitOpts = {}): Promise<GitResult> {
     return this.serial(() => this.raw(args, opts));
+  }
+
+  /** One git command returning raw bytes, outside the queue. */
+  rawBytes(args: string[], opts: GitOpts = {}): Promise<GitBytesResult> {
+    return withLockRetry(args, opts, () =>
+      execGitBytes(this.cwd, args, opts.input, opts.env, opts.timeoutMs),
+    );
+  }
+
+  /** One git command returning raw bytes inside the queue. */
+  runBytes(args: string[], opts: GitOpts = {}): Promise<GitBytesResult> {
+    return this.serial(() => this.rawBytes(args, opts));
   }
 }

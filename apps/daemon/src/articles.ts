@@ -3,8 +3,8 @@
 // text. `metaFor` builds the `_meta.sparring` an article's AHP session carries.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { wordCount } from "@sparring/protocol/blocks";
 import { PASSES, type Stage, type TOPICS } from "@sparring/protocol/commands";
 import type { LetterKind, SparringMeta } from "@sparring/protocol/meta";
@@ -64,6 +64,48 @@ export interface SaveResult {
 }
 
 export const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+export const sha256Bytes = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+export const ASSET_MAX_BYTES = 10 * 1024 * 1024;
+export const ASSET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(png|jpg|jpeg|webp|gif|avif)$/;
+
+const ASSET_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif",
+};
+
+/** Sniffs magic bytes for supported raster image formats; null for anything else (including SVG/HTML). */
+export function sniffImageFormat(bytes: Buffer): { ext: string; mime: string } | null {
+  if (
+    bytes.length >= 8 &&
+    bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return { ext: "png", mime: "image/png" };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ext: "jpg", mime: "image/jpeg" };
+  }
+  if (bytes.length >= 6) {
+    const hdr = bytes.subarray(0, 6).toString("ascii");
+    if (hdr === "GIF87a" || hdr === "GIF89a") return { ext: "gif", mime: "image/gif" };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+    bytes.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return { ext: "webp", mime: "image/webp" };
+  }
+  if (bytes.length >= 12 && bytes.subarray(4, 8).toString("ascii") === "ftyp") {
+    const brand = bytes.subarray(8, 12).toString("ascii");
+    if (brand === "avif" || brand === "avis") return { ext: "avif", mime: "image/avif" };
+  }
+  return null;
+}
 
 const now = () => new Date().toISOString();
 
@@ -986,6 +1028,74 @@ export class Articles {
     return r.code === 0 ? r.stdout : null;
   }
 
+  /** Binary file bytes from a commit of the writing repo, or null when missing. */
+  async showBytesAt(commit: string, path: string): Promise<Buffer | null> {
+    if (!/^[0-9a-f]{7,64}$/.test(commit)) return null;
+    const r = await this.git.runBytes(["show", `${commit}:${path}`], { ok: [0, 128] });
+    return r.code === 0 ? r.stdout : null;
+  }
+
+  /** Saves an uploaded image under `<slug>/assets/` after magic-byte validation and commits it. */
+  async saveAsset(
+    slug: string,
+    rawName: string,
+    bytes: Buffer,
+  ): Promise<{ name: string; path: string; commit: string | null }> {
+    this.row(slug);
+    if (bytes.length === 0) throw new HttpError(400, { error: "image is empty" });
+    if (bytes.length > ASSET_MAX_BYTES) throw new HttpError(413, { error: "image is over 10 MB" });
+    const fmt = sniffImageFormat(bytes);
+    if (!fmt) {
+      throw new HttpError(415, { error: "unsupported image format · use png, jpg, webp, gif or avif" });
+    }
+    const baseName = rawName.split(/[/\\]/).pop() ?? "";
+    const stemRaw = baseName
+      .replace(/\.[^.]+$/, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const stem = stemRaw.slice(0, 40) || "image";
+    const filename = `${stem}-${sha256Bytes(bytes).slice(0, 8)}.${fmt.ext}`;
+    return this.git.serial(async () => {
+      const dir = join(this.dir, slug, "assets");
+      await mkdir(dir, { recursive: true });
+      await atomicWriteBytes(join(dir, filename), bytes);
+      const commit = await this.commitLocked(slug, `asset ${filename}`);
+      return { name: filename, path: `assets/${filename}`, commit };
+    });
+  }
+
+  /** Reads an article asset from `<slug>/assets/<name>`, refusing path escapes or missing files. */
+  async readAsset(
+    slug: string,
+    name: string,
+  ): Promise<{ bytes: Buffer; mime: string; size: number; mtimeMs: number }> {
+    this.row(slug);
+    if (!ASSET_NAME_RE.test(name)) throw new HttpError(404, { error: "no such image" });
+    const dir = resolve(join(this.dir, slug, "assets"));
+    const file = resolve(join(dir, name));
+    if (!file.startsWith(dir + sep)) throw new HttpError(404, { error: "no such image" });
+    try {
+      const realDir = await realpath(dir);
+      const realFile = await realpath(file);
+      if (!realFile.startsWith(realDir + sep)) throw new HttpError(404, { error: "no such image" });
+      const info = await stat(realFile);
+      if (!info.isFile()) throw new HttpError(404, { error: "no such image" });
+      const bytes = await readFile(realFile);
+      const sniffed = sniffImageFormat(bytes);
+      const ext = name.split(".").pop()?.toLowerCase() ?? "";
+      return {
+        bytes,
+        mime: sniffed?.mime ?? ASSET_MIME[ext] ?? "application/octet-stream",
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+      };
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(404, { error: "no such image" });
+    }
+  }
+
   /** The provenance numbers of the coached mode: what was asked, noted and refused. */
   publishCounts(row: ArticleRow): {
     questions: number;
@@ -1315,12 +1425,13 @@ export function appendUnder(text: string, heading: string, line: string): string
 }
 
 /** Temp file in the same folder, fsync, rename: a reader sees the old file or the new one, never half. */
-async function atomicWrite(path: string, text: string): Promise<void> {
+async function atomicWriteBytes(path: string, data: string | Buffer): Promise<void> {
   const tmp = `${path}.${randomUUID()}.tmp`;
   try {
     const fh = await open(tmp, "w", 0o644);
     try {
-      await fh.writeFile(text, "utf8");
+      if (typeof data === "string") await fh.writeFile(data, "utf8");
+      else await fh.writeFile(data);
       await fh.sync();
     } finally {
       await fh.close();
@@ -1331,6 +1442,10 @@ async function atomicWrite(path: string, text: string): Promise<void> {
     if ((e as NodeJS.ErrnoException).code === "ENOSPC") throw new HttpError(507, { error: "disk full" });
     throw e;
   }
+}
+
+async function atomicWrite(path: string, text: string): Promise<void> {
+  return atomicWriteBytes(path, text);
 }
 
 /** A `comments` row as a note. */

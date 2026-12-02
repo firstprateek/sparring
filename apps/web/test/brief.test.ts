@@ -33,17 +33,20 @@ describe("the ? mark rule", () => {
   it("puts the mono ? in the gutter of the quoted blocks and follows edits", () => {
     const root = document.createElement("div");
     const page = new Page(root, () => {}, { gutter: true });
-    page.show("not crashed. confident. yes\n\nnothing here\n", "dump");
-    page.setMarks((b) => (quoteMarks([b], NOTES)[0] === true ? { kind: "q" } : null));
-    const gutters = () => [...root.querySelectorAll(".prow .gut")].map((g) => g.textContent);
-    expect(gutters()).toEqual(["?", ""]);
-    const second = root.querySelectorAll("textarea")[1] as HTMLTextAreaElement;
-    second.value = "the transcript is just a cache";
-    second.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(gutters()).toEqual(["?", "?"]);
-    page.setMarks(null);
-    expect(gutters()).toEqual(["", ""]);
-    expect(page.text()).toBe("not crashed. confident. yes\n\nthe transcript is just a cache\n");
+    try {
+      page.show("not crashed. confident. yes\n\nnothing here\n", "dump");
+      page.setMarks((b) => (quoteMarks([b], NOTES)[0] === true ? { kind: "q" } : null));
+      const gutters = () =>
+        [0, 1].map((i) => root.querySelector(`.gut[data-block="${i}"]`)?.textContent ?? "");
+      expect(gutters()).toEqual(["?", ""]);
+      page.setBlock(1, "the transcript is just a cache");
+      expect(gutters()).toEqual(["?", "?"]);
+      page.setMarks(null);
+      expect(gutters()).toEqual(["", ""]);
+      expect(page.text()).toBe("not crashed. confident. yes\n\nthe transcript is just a cache\n");
+    } finally {
+      page.destroy();
+    }
   });
 });
 

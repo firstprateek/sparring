@@ -136,13 +136,59 @@ const INVISIBLE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F­᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/u;
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
 const ALLOWED_SCHEMES: ReadonlySet<string> = new Set(["http", "https", "mailto"]);
+const LOCAL_ASSET = /^(?:\.\/)?assets\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:png|jpg|jpeg|webp|gif|avif))$/;
+const INLINE_IMAGE = /(!\[[^\]]*\]\(\s*<?)([^)\s>]+)(?=>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\))/g;
+const REF_IMAGE = /!\[[^\]]*\]\[[^\]]*\]/;
 const cut = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+interface ImageMatch {
+  file: string;
+  start: number;
+  end: number;
+}
+
+/** Finds every image reference in `prose` (outside code/comments), validating local `assets/<file>` paths. */
+export function bodyImages(prose: string): {
+  images: string[];
+  matches: ImageMatch[];
+  badImage: string | null;
+} {
+  let badImage: string | null = null;
+  if (REF_IMAGE.test(prose)) {
+    badImage = "reference image ![…][…] · use ![alt](assets/file.png)";
+  }
+  const images: string[] = [];
+  const seen = new Set<string>();
+  const matches: ImageMatch[] = [];
+  for (const m of prose.matchAll(INLINE_IMAGE)) {
+    const prefix = m[1] as string;
+    const url = m[2] as string;
+    const start = (m.index ?? 0) + prefix.length;
+    const end = start + url.length;
+    const local = LOCAL_ASSET.exec(url);
+    if (local) {
+      const file = local[1] as string;
+      if (!seen.has(file)) {
+        seen.add(file);
+        images.push(file);
+      }
+      matches.push({ file, start, end });
+    } else if (/^https?:/i.test(url)) {
+      badImage ??= "external image URL · paste or drop images so they live in assets/";
+    } else {
+      badImage ??= `image path must be assets/<name>.(png|jpg|webp|gif|avif) · ${cut(url, 32)}`;
+    }
+  }
+  return { images, matches, badImage };
+}
 
 /** What the body check found: the refusals stop a publish, the warnings do not. */
 export interface BodyReport {
   frontmatter: boolean;
   h1: string | null;
   image: boolean;
+  images: string[];
+  badImage: string | null;
   html: string | null;
   scheme: string | null;
   invisible: string | null;
@@ -176,10 +222,13 @@ export function checkBody(body: string, prose: string): BodyReport {
   for (const m of prose.matchAll(/\]\(\s*<?([^)\s>]+)/g)) badScheme(m[1] as string);
   for (const m of prose.matchAll(/^ {0,3}\[[^\]\n]+\]:\s*<?(\S+)/gm)) badScheme(m[1] as string);
   const inv = INVISIBLE.exec(body);
+  const img = bodyImages(prose);
   return {
     frontmatter: /^---[ \t]*(\n|$)/.test(body),
     h1: heading(/^ {0,3}#(\s|$)/),
     image: prose.includes("!["),
+    images: img.images,
+    badImage: img.badImage,
     html,
     scheme,
     invisible: inv
@@ -197,10 +246,28 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 /**
  * The exact file a publish writes. Pure. Four frontmatter keys in the order title, date, description, draft;
  * title and description are trimmed single lines passed through `JSON.stringify`; `draft` is always false, since
- * a draft post gets no route. The body is the cleaned article.
+ * a draft post gets no route. When `slug` is given, local `assets/<file>` image URLs are rewritten to
+ * `/media/<slug>/<file>` for the Astro site.
  */
-export function buildPost(meta: Pick<PostMeta, "title" | "description" | "date">, article: string): string {
-  const { body } = cleanBody(article);
+export function buildPost(
+  meta: Pick<PostMeta, "title" | "description" | "date">,
+  article: string,
+  slug?: string,
+): string {
+  const { body, prose } = cleanBody(article);
+  let outBody = body;
+  if (slug) {
+    const { matches } = bodyImages(prose);
+    if (matches.length > 0) {
+      let out = "";
+      let at = 0;
+      for (const m of matches) {
+        out += `${body.slice(at, m.start)}/media/${slug}/${m.file}`;
+        at = m.end;
+      }
+      outBody = out + body.slice(at);
+    }
+  }
   return [
     "---",
     `title: ${JSON.stringify(oneLine(meta.title))}`,
@@ -209,7 +276,7 @@ export function buildPost(meta: Pick<PostMeta, "title" | "description" | "date">
     "draft: false",
     "---",
     "",
-    body,
+    outBody,
     "",
   ].join("\n");
 }
@@ -669,7 +736,7 @@ export class Publisher {
           };
         else if (kind === "edit_merged" || (onMain && merged)) {
           slugCheck = { id: "slug", ok: true, text: `exists · branch ${branch} · diff` };
-          if (onMain) diff = await this.diffAgainst("origin/main", path, buildPost(meta, text));
+          if (onMain) diff = await this.diffAgainst("origin/main", path, buildPost(meta, text, slug));
         } else if (kind === "update_open")
           slugCheck = {
             id: "slug",
@@ -685,6 +752,26 @@ export class Publisher {
     if (!pr && last)
       pr = { number: Number(last.pr_number), url: String(last.pr_url ?? ""), state: last.pr_state ?? "open" };
 
+    let imageCheck: PublishCheck = { id: "images", ok: true, text: "no ![ in body" };
+    if (report.badImage) {
+      imageCheck = { id: "images", ok: false, text: report.badImage };
+    } else if (report.images.length > 0) {
+      let missing: string | null = null;
+      for (const file of report.images) {
+        if ((await a.showBytesAt(commit, `${slug}/assets/${file}`)) === null) {
+          missing = file;
+          break;
+        }
+      }
+      imageCheck = missing
+        ? { id: "images", ok: false, text: `missing image in writing repo · assets/${missing}` }
+        : {
+            id: "images",
+            ok: true,
+            text: `${report.images.length} ${report.images.length === 1 ? "image" : "images"} in assets/`,
+          };
+    }
+
     checks.push(
       siteCheck,
       report.h1
@@ -694,9 +781,7 @@ export class Publisher {
             text: `a # heading in the body · the title is the page's h1 · ${report.h1}`,
           }
         : { id: "headings", ok: true, text: "headings start at ##" },
-      report.image
-        ? { id: "images", ok: false, text: "![ in body · images are not published yet" }
-        : { id: "images", ok: true, text: "no ![ in body" },
+      imageCheck,
       slugCheck,
     );
     // The rest show only when they have something to say.
@@ -752,7 +837,7 @@ export class Publisher {
       spans,
       blocks: prov ? publishBlocks(prov) : [],
       checks,
-      post: buildPost(meta, text),
+      post: buildPost(meta, text, slug),
       path,
       disclosure: disclosureLine(body),
       ...(diff !== undefined ? { diff } : {}),
@@ -1034,6 +1119,25 @@ export class Publisher {
       const existed = (await this.git(["cat-file", "-e", `HEAD:${pf.path}`], wt)).code === 0;
       mkdirSync(dirname(join(wt, pf.path)), { recursive: true });
       await writeFile(join(wt, pf.path), pf.post);
+      const articleText = (await this.o.articles.showAt(pf.article_commit, `${slug}/article.md`)) ?? "";
+      const { prose: articleProse } = cleanBody(articleText);
+      const { images } = bodyImages(articleProse);
+      const mediaDir = join(wt, "public", "media", slug);
+      const hadMediaDir = existsSync(mediaDir);
+      if (images.length === 0) {
+        if (hadMediaDir) await rm(mediaDir, { recursive: true, force: true });
+      } else {
+        mkdirSync(mediaDir, { recursive: true });
+        const keep = new Set(images);
+        for (const old of await readdir(mediaDir).catch(() => [] as string[])) {
+          if (!keep.has(old)) await rm(join(mediaDir, old), { recursive: true, force: true });
+        }
+        for (const file of images) {
+          const bytes = await this.o.articles.showBytesAt(pf.article_commit, `${slug}/assets/${file}`);
+          if (bytes === null) throw new JobError(`missing image in writing repo · assets/${file}`);
+          await writeFile(join(mediaDir, file), bytes);
+        }
+      }
       const status = async () =>
         (await this.git(["status", "--porcelain", "--untracked-files=all"], wt)).stdout
           .split("\n")
@@ -1047,19 +1151,22 @@ export class Publisher {
         at("build");
         await sh("npm", ["ci"], wt, { ms: this.o.buildMs ?? BUILD_MS });
         await sh("npm", ["run", "build"], wt, { ms: this.o.buildMs ?? BUILD_MS });
-        buildLine = await this.assertBuild(wt, slug);
+        buildLine = await this.assertBuild(wt, slug, images);
         const after = await status();
-        if (after.length !== 1 || after[0] !== pf.path)
+        const mediaPrefix = `public/media/${slug}/`;
+        const unexpected = after.filter((p) => p !== pf.path && !p.startsWith(mediaPrefix));
+        if (after.length === 0 || unexpected.length > 0)
           throw new JobError(
-            `the build changed more than the post · ${after.slice(0, 4).join(", ") || "nothing"}`,
+            `the build changed more than the post · ${unexpected.slice(0, 4).join(", ") || "nothing"}`,
           );
         say(`✓ built · ${buildLine}`);
 
         at("commit");
         const title = oneLine(pf.meta.title);
         const message = `${existed ? "Update" : "Add"} post: ${title}`;
-        await this.git(["add", "--", pf.path], wt);
-        await sh("git", ["commit", "-q", "-m", message, "--", pf.path], wt, {
+        const commitPaths = [pf.path, ...(hadMediaDir || images.length > 0 ? [`public/media/${slug}`] : [])];
+        await this.git(["add", "-A", "--", ...commitPaths], wt);
+        await sh("git", ["commit", "-q", "-m", message, "--", ...commitPaths], wt, {
           show: `git commit -m ${JSON.stringify(message)}`,
         });
       }
@@ -1131,7 +1238,7 @@ export class Publisher {
   }
 
   /** The build gate's assertions on `dist/`. Answers the build line of the log and the PR. */
-  private async assertBuild(wt: string, slug: string): Promise<string> {
+  private async assertBuild(wt: string, slug: string, images: readonly string[] = []): Promise<string> {
     const page = join(wt, "dist", "writing", slug, "index.html");
     const rssPath = join(wt, "dist", "rss.xml");
     const html = await readFile(page, "utf8").catch(() => null);
@@ -1158,6 +1265,11 @@ export class Publisher {
     const built = await readdir(join(wt, "dist", "writing")).catch(() => [] as string[]);
     const fixture = built.find((d) => d.startsWith("_fixture-"));
     if (fixture) throw new JobError(`the build has a fixture post · dist/writing/${fixture}`);
+    for (const file of images) {
+      if (!existsSync(join(wt, "dist", "media", slug, file))) {
+        throw new JobError(`dist/media/${slug}/${file} was not built`);
+      }
+    }
     return `dist/writing/${slug}/index.html · rss ok`;
   }
 }

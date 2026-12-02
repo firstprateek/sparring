@@ -1,23 +1,48 @@
-// The page: one textarea per block, blocks being the blank-line split of the file. Enter on an empty line
-// starts a new block; Backspace at the start of a block joins it to the one above. With a gutter, each block is
-// a `.prow` of a `.gut` and its textarea, and `setMarks` puts a mark in the gutter of the blocks it names: the
-// mono `?` of a brief quote, or the solid bar of a live note, which is a button that opens the note. In a drafted
-// article `setProv` adds the dotted provenance bar before it: accent for a block still the coach's, muted for one
-// the writer edited, none once it is the writer's. `showReveal` lands a draft block by block.
-//
-// Behind each textarea of a gutter page lies a mirror: the same text in the same type, drawn transparent, so a
-// span of it can carry an underline the textarea cannot. `setUnder` names the spans (the words pasted from the
-// coach); `select` puts the caret on a span and ticks its block in the gutter (a tell). Pasted text is reported
-// through `onPaste`, and a paste that holds blank lines is split into blocks.
+// The page: a CodeMirror 6 editor with Obsidian-style Markdown Live Preview, block-level gutter marks
+// (`?` for brief quotes, solid bars for live notes, dotted provenance bars in drafted mode), inline pasted-word
+// underlines, and drag/drop/paste image uploads.
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import {
+  Compartment,
+  EditorState,
+  type Extension,
+  type Range,
+  StateEffect,
+  StateField,
+} from "@codemirror/state";
+import {
+  placeholder as cmPlaceholder,
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  GutterMarker,
+  gutter,
+  keymap,
+} from "@codemirror/view";
 import { joinBlocks, splitBlocks } from "@sparring/protocol/blocks";
+import {
+  insertLink,
+  livePreviewExtension,
+  toggleHeading,
+  toggleInlineWrap,
+  toggleQuote,
+} from "./live-preview.ts";
 
 export interface PageOptions {
   /** Each block gets a gutter column for marks. */
   gutter?: boolean;
+  /** Show the minimal Markdown formatting & image toolbar above the page. */
+  toolbar?: boolean;
   /** A note's bar was clicked. */
   onMark?: (noteId: string) => void;
-  /** Text was pasted into a block. */
+  /** Text was pasted into the page. */
   onPaste?: (text: string) => void;
+  /** Resolves a local `assets/<file>` image path to its authenticated daemon URL. */
+  resolveImage?: (url: string) => string | null;
+  /** Uploads a pasted, dropped, or picked image file and returns its `assets/<file>` path. */
+  uploadImage?: (file: File) => Promise<{ path: string }>;
+  /** Called when an image upload fails. */
+  onImageError?: (message: string) => void;
 }
 
 /** A span of a block's text. */
@@ -32,86 +57,353 @@ export type Mark = { kind: "q" } | { kind: "note"; id: string; label: string };
 /** A block's provenance bar: the coach's words, the coach's words edited, or none. */
 export type Prov = "coach" | "edited" | null;
 
+export interface DocBlock {
+  index: number;
+  text: string;
+  from: number;
+  to: number;
+}
+
 const PROV_SAYS = { coach: "written by the coach", edited: "written by the coach, edited by you" };
+
+/** Splits `doc` into blank-line-separated blocks matching `splitBlocks(doc)` with exact character offsets. */
+export function locateBlocks(doc: string): DocBlock[] {
+  const norm = doc.replace(/\r\n?/g, "\n");
+  const lead = /^(\n+)/.exec(norm)?.[1]?.length ?? 0;
+  const trimmedEnd = norm.replace(/\s+$/, "").length;
+  if (lead >= trimmedEnd) return [{ index: 0, text: "", from: 0, to: 0 }];
+  const body = norm.slice(lead, trimmedEnd);
+  const sep = /\n(?:[ \t]*\n)+/g;
+  const out: DocBlock[] = [];
+  let start = 0;
+  let index = 0;
+  for (const m of body.matchAll(sep)) {
+    const end = m.index ?? 0;
+    out.push({ index: index++, text: body.slice(start, end), from: lead + start, to: lead + end });
+    start = end + m[0].length;
+  }
+  out.push({ index: index++, text: body.slice(start), from: lead + start, to: lead + body.length });
+  return out;
+}
+
+const metaEffect = StateEffect.define<number>();
+const tickEffect = StateEffect.define<number | null>();
+const hitEffect = StateEffect.define<number | null>();
+
+class BlockGutterMarker extends GutterMarker {
+  constructor(
+    readonly blockIndex: number,
+    readonly mark: Mark | null,
+    readonly prov: Prov,
+    readonly ticked: boolean,
+    readonly onMark?: (id: string) => void,
+  ) {
+    super();
+  }
+
+  override eq(other: BlockGutterMarker): boolean {
+    return (
+      other.blockIndex === this.blockIndex &&
+      other.prov === this.prov &&
+      other.ticked === this.ticked &&
+      other.mark?.kind === this.mark?.kind &&
+      (other.mark?.kind !== "note" ||
+        (this.mark?.kind === "note" &&
+          other.mark.id === this.mark.id &&
+          other.mark.label === this.mark.label))
+    );
+  }
+
+  override toDOM(): HTMLElement {
+    const gut = document.createElement("div");
+    gut.className = this.ticked ? "gut ticked" : "gut";
+    gut.dataset.block = String(this.blockIndex);
+    if (this.prov) {
+      const bar = document.createElement("span");
+      bar.className = this.prov === "edited" ? "prov mixed" : "prov";
+      bar.setAttribute("aria-hidden", "true");
+      gut.append(bar);
+    }
+    if (this.mark?.kind === "q") {
+      const q = document.createElement("span");
+      q.className = "qmark";
+      q.setAttribute("aria-hidden", "true");
+      q.textContent = "?";
+      gut.append(q);
+    } else if (this.mark?.kind === "note") {
+      const bar = document.createElement("button");
+      bar.type = "button";
+      bar.className = "mark";
+      bar.dataset.note = this.mark.id;
+      bar.title = this.mark.label;
+      bar.setAttribute("aria-label", `Open the note on this paragraph · ${this.mark.label}`);
+      const id = this.mark.id;
+      bar.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.onMark?.(id);
+      });
+      gut.append(bar);
+    }
+    return gut;
+  }
+}
 
 export class Page {
   private mark: ((block: string) => Mark | null) | null = null;
   private prov: ((block: string) => Prov) | null = null;
   private under: ((block: string) => Span[]) | null = null;
-  /** Bumped when the underline rule changes, so every mirror is drawn again. */
-  private underRev = 0;
-  /** Where `nextUnder` last put the caret. */
+  private metaRev = 0;
   private underAt = -1;
   private readOnly = false;
-  /** The reveal in flight, if one is. */
+  private allowImages = true;
+  private suppressInput = false;
   private landing: { timer: ReturnType<typeof setTimeout> | undefined } | null = null;
-  private readonly gutter: boolean;
-  /** The block the caret was last in. */
-  private last: HTMLTextAreaElement | null = null;
+  private hitTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly gutterEnabled: boolean;
+  private readonly readOnlyComp = new Compartment();
+  private readonly placeholderComp = new Compartment();
+  private readonly view: EditorView;
+  private readonly toolbarEl: HTMLElement | null = null;
+  private readonly imageBtn: HTMLButtonElement | null = null;
+  private readonly editorHost: HTMLElement;
+  private uploadSeq = 0;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly onInput: (text: string) => void,
-    opts: PageOptions = {},
+    private readonly opts: PageOptions = {},
   ) {
-    this.gutter = opts.gutter === true;
-    root.addEventListener("input", (e) => {
-      if (e.target instanceof HTMLTextAreaElement && !this.landing) {
-        autosize(e.target);
-        this.markOne(e.target);
-        this.onInput(this.text());
-      }
+    this.gutterEnabled = opts.gutter === true;
+    this.root.replaceChildren();
+
+    if (opts.toolbar) {
+      const { bar, imageBtn, fileInput } = this.buildToolbar();
+      this.toolbarEl = bar;
+      this.imageBtn = imageBtn;
+      this.root.append(bar, fileInput);
+    }
+
+    this.editorHost = document.createElement("div");
+    this.editorHost.className = this.gutterEnabled ? "cm-host has-gutter" : "cm-host";
+    this.root.append(this.editorHost);
+
+    const tickField = StateField.define<number | null>({
+      create: () => null,
+      update(val, tr) {
+        for (const e of tr.effects) if (e.is(tickEffect)) return e.value;
+        return val;
+      },
     });
-    root.addEventListener("keydown", (e) => this.key(e));
-    root.addEventListener("focusin", (e) => {
-      if (e.target instanceof HTMLTextAreaElement) this.last = e.target;
+
+    const hitField = StateField.define<number | null>({
+      create: () => null,
+      update(val, tr) {
+        for (const e of tr.effects) if (e.is(hitEffect)) return e.value;
+        return val;
+      },
     });
-    root.addEventListener("click", (e) => {
-      const bar = (e.target as HTMLElement).closest<HTMLElement>("button.mark");
-      if (bar?.dataset.note) opts.onMark?.(bar.dataset.note);
+
+    const pageDecoField = StateField.define<DecorationSet>({
+      create: (state) => this.buildPageDecos(state, null, null),
+      update: (value, tr) => {
+        const metaChanged = tr.effects.some((e) => e.is(metaEffect) || e.is(tickEffect) || e.is(hitEffect));
+        if (!tr.docChanged && !metaChanged) return value;
+        return this.buildPageDecos(tr.state, tr.state.field(tickField), tr.state.field(hitField));
+      },
+      provide: (f) => EditorView.decorations.from(f),
     });
-    root.addEventListener("paste", (e) => {
-      const ta = e.target;
-      if (!(ta instanceof HTMLTextAreaElement) || ta.readOnly || this.landing) return;
-      const text = e.clipboardData?.getData("text/plain") ?? "";
-      if (!text) return;
-      // After the browser has put the text in: blank lines in it become blocks, then the page hears of it.
-      setTimeout(() => {
-        if (ta.isConnected) this.splitBlock(ta);
-        opts.onPaste?.(text);
-      }, 0);
+
+    const extensions: Extension[] = [
+      history(),
+      EditorView.lineWrapping,
+      keymap.of([
+        { key: "Mod-b", run: (v) => (this.readOnly ? false : toggleInlineWrap(v, "**")) },
+        { key: "Mod-i", run: (v) => (this.readOnly ? false : toggleInlineWrap(v, "*")) },
+        { key: "Mod-e", run: (v) => (this.readOnly ? false : toggleInlineWrap(v, "`")) },
+        { key: "Mod-k", run: (v) => (this.readOnly ? false : insertLink(v)) },
+        ...defaultKeymap,
+        ...historyKeymap,
+      ]),
+      this.readOnlyComp.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
+      this.placeholderComp.of([]),
+      tickField,
+      hitField,
+      pageDecoField,
+      ...livePreviewExtension(opts.resolveImage ? { resolveImage: opts.resolveImage } : {}),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && !this.suppressInput && !this.landing) {
+          this.onInput(this.text());
+        }
+      }),
+      EditorView.domEventHandlers({
+        paste: (event) => {
+          if (this.readOnly || this.landing) return false;
+          const files = imageFilesFrom(event.clipboardData);
+          if (files.length > 0 && this.allowImages && this.opts.uploadImage) {
+            event.preventDefault();
+            void this.uploadFiles(files);
+            return true;
+          }
+          const pasted = event.clipboardData?.getData("text/plain") ?? "";
+          if (pasted) setTimeout(() => this.opts.onPaste?.(pasted), 0);
+          return false;
+        },
+        drop: (event) => {
+          if (this.readOnly || this.landing) return false;
+          const files = imageFilesFrom(event.dataTransfer);
+          if (files.length > 0 && this.allowImages && this.opts.uploadImage) {
+            event.preventDefault();
+            const pos = this.view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (pos !== null) this.view.dispatch({ selection: { anchor: pos } });
+            void this.uploadFiles(files);
+            return true;
+          }
+          return false;
+        },
+      }),
+    ];
+
+    if (this.gutterEnabled) {
+      extensions.push(
+        gutter({
+          class: "gut-col",
+          lineMarker: (view, line) => {
+            const doc = view.state.doc.toString();
+            const blocks = locateBlocks(doc);
+            const block = blocks.find((b) => {
+              const startLine = view.state.doc.lineAt(b.from);
+              return startLine.from === line.from;
+            });
+            if (!block) return null;
+            const m = this.mark?.(block.text) ?? null;
+            const p = this.prov?.(block.text) ?? null;
+            const ticked = view.state.field(tickField) === block.index;
+            if (!m && !p && !ticked) return null;
+            return new BlockGutterMarker(block.index, m, p, ticked, this.opts.onMark);
+          },
+          lineMarkerChange: (update) =>
+            update.docChanged ||
+            update.transactions.some((tr) => tr.effects.some((e) => e.is(metaEffect) || e.is(tickEffect))),
+        }),
+      );
+    }
+
+    this.view = new EditorView({
+      state: EditorState.create({ doc: "", extensions }),
+      parent: this.editorHost,
     });
   }
 
-  /** A block that holds blank lines (pasted paragraphs) becomes one block per paragraph. */
-  private splitBlock(ta: HTMLTextAreaElement): void {
-    if (!/\n[ \t]*\n/.test(ta.value.replace(/\s+$/, ""))) return;
-    const parts = splitBlocks(ta.value);
-    const label = ta.getAttribute("aria-label") ?? "block";
-    const had = document.activeElement === ta;
-    ta.value = parts[0] as string;
-    let after = this.holder(ta);
-    let last = ta;
-    for (const part of parts.slice(1)) {
-      last = this.block(part, label);
-      const row = this.row(last);
-      after.after(row);
-      after = row;
+  private buildToolbar() {
+    const bar = document.createElement("div");
+    bar.className = "ed-bar mono";
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "Formatting");
+
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+    fileInput.addEventListener("change", () => {
+      const files = [...(fileInput.files ?? [])];
+      fileInput.value = "";
+      if (files.length > 0 && !this.readOnly && !this.landing) void this.uploadFiles(files);
+    });
+
+    const addBtn = (id: string, label: string, title: string, run: () => void): HTMLButtonElement => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "hb ed-btn";
+      b.dataset.fmt = id;
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", () => {
+        if (this.readOnly || this.landing) return;
+        run();
+        this.view.focus();
+      });
+      bar.append(b);
+      return b;
+    };
+
+    addBtn("h2", "H2", "Heading 2", () => toggleHeading(this.view, 2));
+    addBtn("h3", "H3", "Heading 3", () => toggleHeading(this.view, 3));
+    addBtn("bold", "B", "Bold (Cmd+B)", () => toggleInlineWrap(this.view, "**"));
+    addBtn("italic", "I", "Italic (Cmd+I)", () => toggleInlineWrap(this.view, "*"));
+    addBtn("code", "`", "Inline code (Cmd+E)", () => toggleInlineWrap(this.view, "`"));
+    addBtn("quote", "“", "Blockquote", () => toggleQuote(this.view));
+    addBtn("link", "link", "Insert link (Cmd+K)", () => insertLink(this.view));
+    const imageBtn = addBtn("image", "image", "Insert image (or paste / drop)", () => {
+      if (this.allowImages && this.opts.uploadImage) fileInput.click();
+    });
+
+    return { bar, imageBtn, fileInput };
+  }
+
+  private buildPageDecos(
+    state: EditorState,
+    tickedBlock: number | null,
+    hitBlock: number | null,
+  ): DecorationSet {
+    const decos: Range<Decoration>[] = [];
+    const doc = state.doc.toString();
+    const blocks = locateBlocks(doc);
+
+    for (const block of blocks) {
+      const p = this.gutterEnabled ? (this.prov?.(block.text) ?? null) : null;
+      const lineAttrs: Record<string, string> = {};
+      if (p) lineAttrs["aria-description"] = PROV_SAYS[p];
+      const classes: string[] = [];
+      if (tickedBlock === block.index) classes.push("cm-ticked");
+      if (hitBlock === block.index) classes.push("cm-hit");
+      if (classes.length > 0) lineAttrs.class = classes.join(" ");
+
+      if (Object.keys(lineAttrs).length > 0) {
+        const startLine = state.doc.lineAt(block.from).number;
+        const endLine = state.doc.lineAt(block.to).number;
+        for (let ln = startLine; ln <= endLine; ln++) {
+          const line = state.doc.line(ln);
+          decos.push(Decoration.line({ attributes: lineAttrs }).range(line.from));
+        }
+      }
+
+      if (this.gutterEnabled && this.under) {
+        const spans = this.under(block.text);
+        for (const s of spans) {
+          const from = block.from + s.start;
+          const to = block.from + s.end;
+          if (to > from && to <= state.doc.length) {
+            decos.push(
+              Decoration.mark({
+                class: "cm-pasted",
+                attributes: { title: "these are the coach's words" },
+              }).range(from, to),
+            );
+          }
+        }
+      }
     }
-    for (const b of this.blocks()) autosize(b);
-    this.markAll();
-    if (had) {
-      last.focus();
-      last.setSelectionRange(last.value.length, last.value.length);
-    }
-    this.onInput(this.text());
+
+    return Decoration.set(decos, true);
+  }
+
+  private refreshMeta(): void {
+    this.metaRev++;
+    this.view.dispatch({ effects: metaEffect.of(this.metaRev) });
+  }
+
+  /** Enables or hides image insertion in the toolbar & drop/paste handler (used on non-article leaves). */
+  setAllowImages(on: boolean): void {
+    this.allowImages = on;
+    if (this.imageBtn) this.imageBtn.hidden = !on;
   }
 
   /** Which spans of each block are underlined (the words pasted from the coach); null clears them. */
   setUnder(under: ((block: string) => Span[]) | null): void {
     this.under = under;
-    this.underRev++;
-    this.markAll();
+    this.refreshMeta();
   }
 
   /**
@@ -120,46 +412,62 @@ export class Page {
    */
   select(block: string, start: number, end: number): boolean {
     const want = block.replace(/\s+$/, "");
-    const ta = this.blocks().find((b) => b.value.replace(/\s+$/, "") === want);
-    if (!ta) return false;
-    this.selectIn(ta, start, end);
+    const found = locateBlocks(this.view.state.doc.toString()).find(
+      (b) => b.text.replace(/\s+$/, "") === want,
+    );
+    if (!found) return false;
+    const from = Math.min(this.view.state.doc.length, found.from + start);
+    const to = Math.min(this.view.state.doc.length, found.from + end);
+    this.view.dispatch({
+      selection: { anchor: from, head: to },
+      effects: [EditorView.scrollIntoView(from, { y: "center" }), tickEffect.of(found.index)],
+    });
+    this.view.focus();
     return true;
-  }
-
-  private selectIn(ta: HTMLTextAreaElement, start: number, end: number): void {
-    this.clearTick();
-    const el = this.holder(ta);
-    el.classList.add("ticked");
-    el.scrollIntoView({ block: "center", behavior: "auto" });
-    ta.focus({ preventScroll: true });
-    ta.setSelectionRange(start, end);
   }
 
   /** Takes the tick out of the gutter. */
   clearTick(): void {
-    for (const el of this.root.querySelectorAll(".ticked")) el.classList.remove("ticked");
+    this.view.dispatch({ effects: tickEffect.of(null) });
   }
 
   /** Moves the selection to the next underlined span, round and round. False when nothing is underlined. */
   nextUnder(): boolean {
-    const all = this.blocks().flatMap((ta) => (this.under?.(ta.value) ?? []).map((s) => ({ ta, s })));
+    if (!this.under) return false;
+    const blocks = locateBlocks(this.view.state.doc.toString());
+    const all = blocks.flatMap((b) => (this.under?.(b.text) ?? []).map((s) => ({ b, s })));
     if (all.length === 0) return false;
     this.underAt = (this.underAt + 1) % all.length;
-    const { ta, s } = all[this.underAt] as (typeof all)[number];
-    this.selectIn(ta, s.start, s.end);
+    const { b, s } = all[this.underAt] as (typeof all)[number];
+    const from = b.from + s.start;
+    const to = b.from + s.end;
+    this.view.dispatch({
+      selection: { anchor: from, head: to },
+      effects: [EditorView.scrollIntoView(from, { y: "center" }), tickEffect.of(b.index)],
+    });
+    this.view.focus();
     return true;
   }
 
-  /** Shows a file, one block per textarea. The placeholder shows in the first block while it is empty. */
+  /** Shows a file in the editor. The placeholder shows while the file is empty. */
   show(text: string, label: string, placeholder = ""): void {
     this.stopReveal();
-    this.root.replaceChildren(
-      ...splitBlocks(text).map((b, i) => this.row(this.block(b, `${label} block ${i + 1}`))),
-    );
-    const first = this.blocks()[0];
-    if (first && placeholder) first.placeholder = placeholder;
-    for (const ta of this.blocks()) autosize(ta);
-    this.markAll();
+    const docText = text.replace(/\n$/, "");
+    this.suppressInput = true;
+    try {
+      this.view.dispatch({
+        changes: { from: 0, to: this.view.state.doc.length, insert: docText },
+        effects: [
+          this.placeholderComp.reconfigure(placeholder ? cmPlaceholder(placeholder) : []),
+          tickEffect.of(null),
+          hitEffect.of(null),
+        ],
+      });
+      this.view.contentDOM.setAttribute("aria-label", label);
+    } finally {
+      this.suppressInput = false;
+    }
+    this.refreshMeta();
   }
 
   /**
@@ -174,27 +482,31 @@ export class Page {
       return;
     }
     this.stopReveal();
-    this.root.replaceChildren();
+    this.applyReadOnly(true);
+    this.view.contentDOM.setAttribute("aria-label", label);
     const state: { timer: ReturnType<typeof setTimeout> | undefined } = { timer: undefined };
     this.landing = state;
     let i = 0;
     const next = () => {
       if (this.landing !== state) return;
-      const ta = this.block(blocks[i] as string, `${label} block ${i + 1}`);
-      ta.readOnly = true;
-      const row = this.row(ta);
-      row.classList.add("landing");
-      this.root.append(row);
-      autosize(ta);
-      this.markOne(ta);
-      row.scrollIntoView({ block: "nearest" });
+      const chunk = blocks.slice(0, i + 1).join("\n\n");
+      this.suppressInput = true;
+      try {
+        this.view.dispatch({
+          changes: { from: 0, to: this.view.state.doc.length, insert: chunk },
+          effects: EditorView.scrollIntoView(chunk.length, { y: "nearest" }),
+        });
+      } finally {
+        this.suppressInput = false;
+      }
+      this.refreshMeta();
       i++;
       if (i < blocks.length) {
         state.timer = setTimeout(next, stepMs);
         return;
       }
       this.landing = null;
-      for (const b of this.blocks()) b.readOnly = this.readOnly;
+      this.applyReadOnly(this.readOnly);
       done();
     };
     next();
@@ -210,250 +522,164 @@ export class Page {
     this.landing = null;
   }
 
+  private applyReadOnly(on: boolean): void {
+    this.view.dispatch({
+      effects: this.readOnlyComp.reconfigure([EditorState.readOnly.of(on), EditorView.editable.of(!on)]),
+    });
+    if (this.toolbarEl) {
+      for (const b of this.toolbarEl.querySelectorAll<HTMLButtonElement>("button.ed-btn")) {
+        b.disabled = on;
+      }
+    }
+  }
+
   /** While the coach drafts, the page can be read and not typed in. */
   setReadOnly(on: boolean): void {
     this.readOnly = on;
-    if (!this.landing) for (const ta of this.blocks()) ta.readOnly = on;
+    if (!this.landing) this.applyReadOnly(on);
   }
 
   /** The provenance bar of each block, in a drafted article; null clears every bar. */
   setProv(prov: ((block: string) => Prov) | null): void {
     this.prov = prov;
-    this.markAll();
+    this.refreshMeta();
   }
 
   /** Which blocks carry a mark, and which; null clears every mark. Applied now and after every edit. */
   setMarks(mark: ((block: string) => Mark | null) | null): void {
     this.mark = mark;
-    this.markAll();
+    this.refreshMeta();
   }
 
   /** The index of the first block that holds a span, or -1. */
   find(span: string): number {
-    return this.blocks().findIndex((ta) => ta.value.includes(span));
+    return locateBlocks(this.view.state.doc.toString()).findIndex((b) => b.text.includes(span));
   }
 
   /** Scrolls a block into view and lights it for a moment. */
   reveal(index: number): void {
-    const ta = this.blocks()[index];
-    if (!ta) return;
-    const el = this.holder(ta);
-    el.scrollIntoView({ block: "center", behavior: "auto" });
-    el.classList.add("hit");
-    setTimeout(() => el.classList.remove("hit"), 1600);
+    const b = locateBlocks(this.view.state.doc.toString())[index];
+    if (!b) return;
+    if (this.hitTimer) clearTimeout(this.hitTimer);
+    this.view.dispatch({
+      effects: [EditorView.scrollIntoView(b.from, { y: "center" }), hitEffect.of(index)],
+    });
+    this.hitTimer = setTimeout(() => {
+      this.view.dispatch({ effects: hitEffect.of(null) });
+    }, 1600);
   }
 
   /** Replaces one block's text (the phone's focused edit), as if the writer had typed it. */
   setBlock(index: number, text: string): boolean {
-    const ta = this.blocks()[index];
-    if (!ta) return false;
-    ta.value = text;
-    autosize(ta);
-    this.markOne(ta);
-    this.onInput(this.text());
+    const b = locateBlocks(this.view.state.doc.toString())[index];
+    if (!b) return false;
+    this.view.dispatch({ changes: { from: b.from, to: b.to, insert: text } });
     return true;
   }
 
   text(): string {
-    return joinBlocks(this.blocks().map((ta) => ta.value));
+    return joinBlocks(splitBlocks(this.view.state.doc.toString()));
   }
 
-  /** The text of the block the caret is in, or was in last; null when no block of this page has had it. */
+  /** The text of the block the caret is in, or ""/null when empty. */
   caretBlock(): string | null {
-    const ta = this.last;
-    if (!ta?.isConnected || !this.root.contains(ta)) return null;
-    return ta.value.trim() === "" ? null : ta.value;
+    const pos = this.view.state.selection.main.head;
+    const blocks = locateBlocks(this.view.state.doc.toString());
+    const found =
+      blocks.find((b) => pos >= b.from && pos <= b.to) ?? blocks.findLast((b) => pos >= b.from) ?? null;
+    if (!found || found.text.trim() === "") return null;
+    return found.text;
+  }
+
+  focus(): void {
+    this.view.focus();
   }
 
   focusEnd(): void {
-    const last = this.blocks().at(-1);
-    if (!last) return;
-    last.focus();
-    last.setSelectionRange(last.value.length, last.value.length);
+    const end = this.view.state.doc.length;
+    this.view.dispatch({ selection: { anchor: end } });
+    this.view.focus();
   }
 
-  /** Grows every block to its text again (after the page was hidden and its width changed). */
+  /** Requests CodeMirror to re-measure after the container becomes visible. */
   resize(): void {
-    for (const ta of this.blocks()) autosize(ta);
+    this.view.requestMeasure();
   }
 
-  private blocks(): HTMLTextAreaElement[] {
-    return [...this.root.querySelectorAll<HTMLTextAreaElement>("textarea.para")];
+  /** Destroys the underlying CodeMirror EditorView and clears pending timers. */
+  destroy(): void {
+    this.stopReveal();
+    if (this.hitTimer) clearTimeout(this.hitTimer);
+    this.view.destroy();
   }
 
-  private block(text: string, label: string): HTMLTextAreaElement {
-    const ta = document.createElement("textarea");
-    ta.className = "para";
-    ta.rows = 1;
-    ta.spellcheck = true;
-    ta.value = text;
-    ta.readOnly = this.readOnly;
-    ta.setAttribute("aria-label", label);
-    return ta;
+  /** Exposes the underlying CodeMirror EditorView for tests and focus inspection. */
+  get editor(): EditorView {
+    return this.view;
   }
 
-  /** The element that holds a block in the page: its `.prow` with a gutter, else the textarea itself. */
-  private row(ta: HTMLTextAreaElement): HTMLElement {
-    if (!this.gutter) return ta;
-    const row = document.createElement("div");
-    row.className = "prow";
-    const gut = document.createElement("div");
-    gut.className = "gut";
-    const mirror = document.createElement("div");
-    mirror.className = "mirror";
-    mirror.setAttribute("aria-hidden", "true");
-    row.append(gut, ta, mirror);
-    return row;
-  }
-
-  private holder(ta: HTMLTextAreaElement): HTMLElement {
-    return this.gutter && ta.parentElement?.classList.contains("prow") ? ta.parentElement : ta;
-  }
-
-  private markAll(): void {
-    for (const ta of this.blocks()) this.markOne(ta);
-  }
-
-  /** Draws a block's mirror: its text, with the underlined spans wrapped. Empty when nothing is underlined. */
-  private mirrorOne(ta: HTMLTextAreaElement): void {
-    const mirror = ta.nextElementSibling;
-    if (!(mirror instanceof HTMLElement) || !mirror.classList.contains("mirror")) return;
-    const spans = this.under?.(ta.value) ?? [];
-    const key = spans.length === 0 ? "" : `${this.underRev}|${ta.value}`;
-    if ((mirror.dataset.key ?? "") === key) return;
-    mirror.dataset.key = key;
-    if (spans.length === 0) {
-      mirror.replaceChildren();
-      ta.removeAttribute("title");
-      return;
-    }
-    const kids: (Node | string)[] = [];
-    let at = 0;
-    for (const s of spans) {
-      if (s.start < at) continue;
-      kids.push(ta.value.slice(at, s.start));
-      const u = document.createElement("span");
-      u.className = "pasted";
-      u.textContent = ta.value.slice(s.start, s.end);
-      kids.push(u);
-      at = s.end;
-    }
-    kids.push(ta.value.slice(at));
-    mirror.replaceChildren(...kids);
-    ta.title = "these are the coach's words";
-  }
-
-  private markOne(ta: HTMLTextAreaElement): void {
-    if (!this.gutter) return;
-    this.mirrorOne(ta);
-    const gut = ta.previousElementSibling;
-    if (!(gut instanceof HTMLElement) || !gut.classList.contains("gut")) return;
-    const m = this.mark?.(ta.value) ?? null;
-    const p = this.prov?.(ta.value) ?? null;
-    const key = `${p ?? ""}|${m === null ? "" : m.kind === "q" ? "q" : `note:${m.id}:${m.label}`}`;
-    if ((gut.dataset.mark ?? "|") === key) return;
-    gut.dataset.mark = key;
-    if (p) ta.setAttribute("aria-description", PROV_SAYS[p]);
-    else ta.removeAttribute("aria-description");
-    // The dotted provenance bar comes first, then the note's solid one.
-    const kids: HTMLElement[] = [];
-    if (p) {
-      const bar = document.createElement("span");
-      bar.className = p === "edited" ? "prov mixed" : "prov";
-      bar.setAttribute("aria-hidden", "true");
-      kids.push(bar);
-    }
-    if (m === null) gut.replaceChildren(...kids);
-    else if (m.kind === "q") {
-      const q = document.createElement("span");
-      q.className = "qmark";
-      q.setAttribute("aria-hidden", "true");
-      q.textContent = "?";
-      gut.replaceChildren(...kids, q);
-    } else {
-      const bar = document.createElement("button");
-      bar.type = "button";
-      bar.className = "mark";
-      bar.dataset.note = m.id;
-      bar.title = m.label;
-      bar.setAttribute("aria-label", `Open the note on this paragraph · ${m.label}`);
-      gut.replaceChildren(...kids, bar);
-    }
-  }
-
-  private key(e: KeyboardEvent): void {
-    const ta = e.target;
-    if (!(ta instanceof HTMLTextAreaElement) || e.isComposing || ta.readOnly) return;
-    const pos = ta.selectionStart;
-    if (pos !== ta.selectionEnd) return;
-    if (e.key === "Enter" && !e.shiftKey && pos > 0 && ta.value[pos - 1] === "\n") {
-      e.preventDefault();
-      const next = this.block(ta.value.slice(pos), ta.getAttribute("aria-label") ?? "block");
-      ta.value = ta.value.slice(0, pos - 1);
-      this.holder(ta).after(this.row(next));
-      autosize(ta);
-      autosize(next);
-      this.markOne(ta);
-      this.markOne(next);
-      next.focus();
-      next.setSelectionRange(0, 0);
-      this.onInput(this.text());
-    } else if (e.key === "Backspace" && pos === 0) {
-      const all = this.blocks();
-      const prev = all[all.indexOf(ta) - 1];
-      if (!prev) return;
-      e.preventDefault();
-      const at = prev.value.length;
-      prev.value =
-        prev.value === "" || ta.value === "" ? prev.value + ta.value : `${prev.value}\n${ta.value}`;
-      this.holder(ta).remove();
-      autosize(prev);
-      this.markOne(prev);
-      prev.focus();
-      prev.setSelectionRange(at, at);
-      this.onInput(this.text());
-    } else if (e.key === "ArrowUp" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-      if (ta.value.slice(0, pos).includes("\n")) return;
-      const all = this.blocks();
-      const prev = all[all.indexOf(ta) - 1];
-      if (!prev) return;
-      e.preventDefault();
-      prev.focus();
-      prev.setSelectionRange(prev.value.length, prev.value.length);
-    } else if (e.key === "ArrowDown" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-      if (ta.value.slice(pos).includes("\n")) return;
-      const all = this.blocks();
-      const next = all[all.indexOf(ta) + 1];
-      if (!next) return;
-      e.preventDefault();
-      next.focus();
-      next.setSelectionRange(0, 0);
-    } else if (e.key === "ArrowLeft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && pos === 0) {
-      const all = this.blocks();
-      const prev = all[all.indexOf(ta) - 1];
-      if (!prev) return;
-      e.preventDefault();
-      prev.focus();
-      prev.setSelectionRange(prev.value.length, prev.value.length);
-    } else if (
-      e.key === "ArrowRight" &&
-      !e.metaKey &&
-      !e.ctrlKey &&
-      !e.altKey &&
-      !e.shiftKey &&
-      pos === ta.value.length
-    ) {
-      const all = this.blocks();
-      const next = all[all.indexOf(ta) + 1];
-      if (!next) return;
-      e.preventDefault();
-      next.focus();
-      next.setSelectionRange(0, 0);
+  private async uploadFiles(files: File[]): Promise<void> {
+    if (!this.opts.uploadImage) return;
+    for (const file of files) {
+      const token = `![uploading ${file.name.replace(/[[\]]/g, "")} · ${++this.uploadSeq}]()`;
+      const { from, to } = this.view.state.selection.main;
+      const doc = this.view.state.doc.toString();
+      const before = doc.slice(0, from);
+      const after = doc.slice(to);
+      const prefix =
+        before.length === 0 || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+      const suffix =
+        after.length === 0 || after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+      const insert = `${prefix}${token}${suffix}`;
+      this.view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+      });
+      try {
+        const res = await this.opts.uploadImage(file);
+        const cur = this.view.state.doc.toString();
+        const at = cur.indexOf(token);
+        if (at >= 0) {
+          const alt = file.name
+            .replace(/\.[^.]+$/, "")
+            .replace(/[-_]+/g, " ")
+            .trim();
+          this.view.dispatch({
+            changes: { from: at, to: at + token.length, insert: `![${alt}](${res.path})` },
+          });
+        }
+      } catch (e) {
+        const cur = this.view.state.doc.toString();
+        const at = cur.indexOf(token);
+        if (at >= 0) {
+          this.view.dispatch({ changes: { from: at, to: at + token.length, insert: "" } });
+        }
+        this.opts.onImageError?.(`image not uploaded · ${e instanceof Error ? e.message : e}`);
+      }
     }
   }
 }
 
-/** Safari has no field-sizing: grow the textarea to its content. */
+function imageFilesFrom(dt: DataTransfer | null): File[] {
+  if (!dt) return [];
+  const fromFiles = [...(dt.files ?? [])].filter((f) => isSupportedImageFile(f));
+  if (fromFiles.length > 0) return fromFiles;
+  const out: File[] = [];
+  for (const item of [...(dt.items ?? [])]) {
+    if (item.kind === "file") {
+      const f = item.getAsFile();
+      if (f && isSupportedImageFile(f)) out.push(f);
+    }
+  }
+  return out;
+}
+
+function isSupportedImageFile(file: File): boolean {
+  if (/^image\/(png|jpeg|webp|gif|avif)$/i.test(file.type)) return true;
+  return /\.(png|jpe?g|webp|gif|avif)$/i.test(file.name);
+}
+
+/** Safari has no field-sizing: grow a standalone textarea (like the coach composer) to its content. */
 export function autosize(ta: HTMLTextAreaElement): void {
   ta.style.height = "auto";
   ta.style.height = `${ta.scrollHeight}px`;

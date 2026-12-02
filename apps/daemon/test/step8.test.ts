@@ -23,6 +23,7 @@ import {
   type PublishSettings,
   postPath,
 } from "../src/publish.ts";
+import { restHandler } from "../src/rest.ts";
 import { type Any, TestClient } from "./ahp/support.ts";
 import { dirs, meta, rig } from "./rig.ts";
 import { FIXTURE_REPO, FIXTURE_URL, siteFixture } from "./site-fixture.ts";
@@ -680,7 +681,7 @@ describe("refusals", () => {
         "the body opens with a --- block · the host writes the front matter",
       ],
       ["# My title\n\nText.\n", "a # heading in the body · the title is the page's h1 · # My title"],
-      ["Text ![a](b.png) here.\n", "![ in body · images are not published yet"],
+      ["Text ![a](b.png) here.\n", "image path must be assets/<name>.(png|jpg|webp|gif|avif) · b.png"],
       ["Text <span>raw</span> here.\n", "raw HTML in body · <span>"],
       [
         "Text [x](javascript:void) here.\n",
@@ -835,5 +836,94 @@ describe("refusals", () => {
     expect(body).toContain(`- coach blocks ticked "I chose these words": ${coach.length} of ${coach.length}`);
     expect(fx.origin("diff", "--name-only", "main", `post/${SLUG}`)).toBe(postPath(SLUG));
     expect(FIXTURE_URL).toMatch(/^https:/);
+  });
+});
+
+// 1x1 transparent PNG
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+
+describe("article assets and image preflight", () => {
+  it("uploads, serves with ETag/304, validates magic bytes, and rewrites for Astro preflight", async () => {
+    const { t } = await setup();
+    await article(t);
+    const handler = restHandler(t.articles, t.coach, t.publisher);
+
+    const bad = await t.call("POST", `/api/articles/${SLUG}/assets`, {
+      name: "evil.svg",
+      data_base64: Buffer.from("<svg><script>alert(1)</script></svg>").toString("base64"),
+    });
+    expect(bad.status).toBe(415);
+
+    const up = await t.call("POST", `/api/articles/${SLUG}/assets`, {
+      name: "Architecture Diagram.PNG",
+      data_base64: TINY_PNG.toString("base64"),
+    });
+    expect(up.status).toBe(201);
+    const uploaded = up.body as { name: string; path: string; url: string };
+    expect(uploaded.path).toMatch(/^assets\/architecture-diagram-[0-9a-f]{8}\.png$/);
+
+    const res = await handler(new Request(`http://127.0.0.1${uploaded.url}`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    const etag = res.headers.get("etag") ?? "";
+    expect(etag).not.toBe("");
+    expect(Buffer.from(await res.arrayBuffer()).equals(TINY_PNG)).toBe(true);
+
+    const cached = await handler(
+      new Request(`http://127.0.0.1${uploaded.url}`, { headers: { "if-none-match": etag } }),
+    );
+    expect(cached.status).toBe(304);
+
+    const trav = await handler(new Request(`http://127.0.0.1/api/articles/${SLUG}/assets/..%2Fmeta.json`));
+    expect(trav.status).toBe(404);
+    const svgGet = await handler(new Request(`http://127.0.0.1/api/articles/${SLUG}/assets/evil.svg`));
+    expect(svgGet.status).toBe(404);
+
+    // Valid local image passes preflight and rewrites URL in pf.post
+    const snap1 = (await t.call("GET", `/api/articles/${SLUG}`)).body as Any;
+    await t.call("PUT", `/api/articles/${SLUG}/article`, {
+      text: `## Section\n\nSee ![diagram](${uploaded.path}) here.\n`,
+      base_sha: snap1.files.article.sha,
+      commit: true,
+    });
+    const pf = (await t.call("GET", PUBLISH)).body as Preflight;
+    expect(pf.checks.find((c) => c.id === "images")).toEqual({
+      id: "images",
+      ok: true,
+      text: "1 image in assets/",
+    });
+    expect(pf.post).toContain(`![diagram](/media/${SLUG}/${uploaded.name})`);
+
+    // Missing local asset fails preflight
+    const snap2 = (await t.call("GET", `/api/articles/${SLUG}`)).body as Any;
+    await t.call("PUT", `/api/articles/${SLUG}/article`, {
+      text: "## Section\n\n![missing](assets/ghost.png)\n",
+      base_sha: snap2.files.article.sha,
+      commit: true,
+    });
+    const pfMissing = (await t.call("GET", PUBLISH)).body as Preflight;
+    expect(pfMissing.checks.find((c) => c.id === "images")).toEqual({
+      id: "images",
+      ok: false,
+      text: "missing image in writing repo · assets/ghost.png",
+    });
+
+    // External image URL fails preflight
+    const snap3 = (await t.call("GET", `/api/articles/${SLUG}`)).body as Any;
+    await t.call("PUT", `/api/articles/${SLUG}/article`, {
+      text: "## Section\n\n![ext](https://example.com/a.png)\n",
+      base_sha: snap3.files.article.sha,
+      commit: true,
+    });
+    const pfExt = (await t.call("GET", PUBLISH)).body as Preflight;
+    expect(pfExt.checks.find((c) => c.id === "images")).toEqual({
+      id: "images",
+      ok: false,
+      text: "external image URL · paste or drop images so they live in assets/",
+    });
   });
 });

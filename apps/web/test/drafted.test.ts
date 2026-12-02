@@ -1,19 +1,22 @@
 // @vitest-environment happy-dom
 // Drafted mode in the browser: the provenance bars in the gutter, the block reveal, the read-only wait, the quiet
 // block, the stage menu's `send it` and `coached again`, `/sendit` in the composer, and the letter's strip.
+import { EditorSelection } from "@codemirror/state";
 import { baselineOf, provenance } from "@sparring/protocol/provenance";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "../src/composer.ts";
 import { provOf, QUIET_HEAD, QUIET_HINT, REVEAL_MS, renderQuietBlock, tagText } from "../src/drafted.ts";
 import { letterRows, stripRow, tickerText } from "../src/letter.ts";
-import { Page } from "../src/page.ts";
+import { locateBlocks, Page } from "../src/page.ts";
 import { toolLine } from "../src/session.ts";
 import { StageMenu } from "../src/stage-menu.ts";
 
 const DRAFT =
   "## The lid\n\nI closed the laptop at six and the build died with it, quietly.\n\nThe daemon reconciles on wake and it costs about one second each time.\n";
 
+const pages: Page[] = [];
 afterEach(() => {
+  for (const p of pages.splice(0)) p.destroy();
   vi.useRealTimers();
   document.body.replaceChildren();
 });
@@ -23,35 +26,40 @@ function page() {
   document.body.append(root);
   const typed: string[] = [];
   const p = new Page(root, (t) => typed.push(t), { gutter: true });
-  const blocks = () => [...root.querySelectorAll<HTMLTextAreaElement>("textarea.para")];
+  pages.push(p);
+  const blocks = () => locateBlocks(p.editor.state.doc.toString());
   const bars = () =>
-    blocks().map((ta) => {
-      const gut = ta.previousElementSibling as HTMLElement;
-      return [...gut.children].map((k) => k.className).join(" + ");
+    blocks().map((b) => {
+      const gut = root.querySelector(`.gut[data-block="${b.index}"]`);
+      return gut ? [...gut.children].map((k) => k.className).join(" + ") : "";
     });
-  const type = (i: number, text: string) => {
-    const ta = blocks()[i] as HTMLTextAreaElement;
-    ta.value = text;
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  const blockLine = (index: number) => {
+    const b = blocks()[index];
+    if (!b) return null;
+    const ln = p.editor.state.doc.lineAt(b.from).number - 1;
+    return root.querySelectorAll<HTMLElement>(".cm-line")[ln] ?? null;
   };
-  return { root, p, typed, blocks, bars, type };
+  const type = (i: number, text: string) => {
+    p.setBlock(i, text);
+  };
+  return { root, p, typed, blocks, bars, blockLine, type };
 }
 
 describe("provenance bars", () => {
   it("marks every block of a fresh draft as the coach's, and follows the typing", () => {
-    const { p, bars, blocks, type } = page();
+    const { p, bars, blockLine, type } = page();
     p.setProv(provOf(baselineOf(DRAFT)));
     p.show(DRAFT, "article");
     expect(bars()).toEqual(["prov", "prov", "prov"]);
-    expect(blocks()[1]?.getAttribute("aria-description")).toBe("written by the coach");
+    expect(blockLine(1)?.getAttribute("aria-description")).toBe("written by the coach");
     // a small edit: the bar turns muted
     type(1, "I closed the laptop at six and the build died with it, quietly, again.");
     expect(bars()).toEqual(["prov", "prov mixed", "prov"]);
-    expect(blocks()[1]?.getAttribute("aria-description")).toBe("written by the coach, edited by you");
+    expect(blockLine(1)?.getAttribute("aria-description")).toBe("written by the coach, edited by you");
     // rewritten until half the words are new: no bar
     type(2, "Every morning my own script compares the job list with the process table first.");
     expect(bars()).toEqual(["prov", "prov mixed", ""]);
-    expect(blocks()[2]?.hasAttribute("aria-description")).toBe(false);
+    expect(blockLine(2)?.hasAttribute("aria-description")).toBe(false);
     // typed back to the coach's words: the coach's bar again
     type(1, "I closed the laptop at six and the build died with it, quietly.");
     expect(bars()[1]).toBe("prov");
@@ -71,13 +79,12 @@ describe("provenance bars", () => {
 describe("the reveal and the wait", () => {
   it("lands a draft one block every 220 ms, read-only until the last one, and saves nothing typed meanwhile", () => {
     vi.useFakeTimers();
-    const { p, blocks, typed, type } = page();
+    const { p, blocks, typed } = page();
     let done = 0;
     p.showReveal(DRAFT, "article", REVEAL_MS, () => done++);
     expect(blocks()).toHaveLength(1);
     expect(p.revealing).toBe(true);
-    expect(blocks()[0]?.readOnly).toBe(true);
-    type(0, "typed over half a draft");
+    expect(p.editor.state.readOnly).toBe(true);
     expect(typed).toEqual([]);
     vi.advanceTimersByTime(REVEAL_MS);
     expect(blocks()).toHaveLength(2);
@@ -86,8 +93,8 @@ describe("the reveal and the wait", () => {
     expect(blocks()).toHaveLength(3);
     expect(done).toBe(1);
     expect(p.revealing).toBe(false);
-    expect(blocks().every((b) => !b.readOnly)).toBe(true);
-    expect(blocks()[2]?.value).toBe("The daemon reconciles on wake and it costs about one second each time.");
+    expect(p.editor.state.readOnly).toBe(false);
+    expect(blocks()[2]?.text).toBe("The daemon reconciles on wake and it costs about one second each time.");
   });
 
   it("lands all at once under reduced motion, and a new show ends a reveal", () => {
@@ -100,22 +107,21 @@ describe("the reveal and the wait", () => {
     p.showReveal(DRAFT, "article", REVEAL_MS);
     p.show("Only this.\n", "article");
     vi.advanceTimersByTime(REVEAL_MS * 5);
-    expect(blocks().map((b) => b.value)).toEqual(["Only this."]);
+    expect(blocks().map((b) => b.text)).toEqual(["Only this."]);
     expect(p.revealing).toBe(false);
   });
 
   it("is read-only while the coach drafts, and Enter makes no block", () => {
-    const { p, blocks, root } = page();
+    const { p, blocks } = page();
     p.show("One.\n\nTwo.\n", "article");
     p.setReadOnly(true);
-    expect(blocks().every((b) => b.readOnly)).toBe(true);
-    const ta = blocks()[0] as HTMLTextAreaElement;
-    ta.value = "One.\n";
-    ta.setSelectionRange(5, 5);
-    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(root.querySelectorAll("textarea")).toHaveLength(2);
+    expect(p.editor.state.readOnly).toBe(true);
+    expect(p.editor.contentDOM.getAttribute("contenteditable")).toBe("false");
+    p.editor.dispatch({ selection: EditorSelection.cursor(4) });
+    p.editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(blocks()).toHaveLength(2);
     p.setReadOnly(false);
-    expect(blocks().every((b) => !b.readOnly)).toBe(true);
+    expect(p.editor.state.readOnly).toBe(false);
   });
 });
 

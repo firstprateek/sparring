@@ -4,8 +4,8 @@
 // of several paragraphs becoming blocks.
 import { overlap, overlapIndex } from "@sparring/protocol/overlap";
 import { TELLS_CAVEAT, tells } from "@sparring/protocol/tells";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { Page } from "../src/page.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { locateBlocks, Page } from "../src/page.ts";
 import { hitSummary, TellsView, tellRows } from "../src/tells-view.ts";
 
 const ARTICLE =
@@ -13,7 +13,21 @@ const ARTICLE =
 const DUMP = "I saw it fail. I was there for the whole long ugly night of it.\n";
 const COACH = "What is the one sentence you want a reader to walk away with?";
 
+const pages: Page[] = [];
+const origDispatch = document.dispatchEvent.bind(document);
+beforeEach(() => {
+  document.dispatchEvent = (e: Event) => {
+    if (e.type === "selectionchange") {
+      setTimeout(() => origDispatch(e), 0);
+      return true;
+    }
+    return origDispatch(e);
+  };
+});
+
 afterEach(() => {
+  for (const p of pages.splice(0)) p.destroy();
+  document.dispatchEvent = origDispatch;
   vi.useRealTimers();
   document.body.replaceChildren();
 });
@@ -80,13 +94,17 @@ function page(onPaste?: (text: string) => void) {
   document.body.append(root);
   const typed: string[] = [];
   const p = new Page(root, (t) => typed.push(t), { gutter: true, ...(onPaste ? { onPaste } : {}) });
-  const blocks = () => [...root.querySelectorAll<HTMLTextAreaElement>("textarea.para")];
-  const underlined = () => [...root.querySelectorAll(".mirror .pasted")].map((u) => u.textContent);
-  const type = (ta: HTMLTextAreaElement, text: string) => {
-    ta.value = text;
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  pages.push(p);
+  const blocks = () => locateBlocks(p.editor.state.doc.toString());
+  const underlined = () => [...root.querySelectorAll(".cm-pasted")].map((u) => u.textContent);
+  const type = (index: number, text: string) => {
+    p.setBlock(index, text);
   };
-  return { root, p, typed, blocks, underlined, type };
+  const selectedText = () => {
+    const sel = p.editor.state.selection.main;
+    return p.editor.state.doc.sliceString(sel.from, sel.to);
+  };
+  return { root, p, typed, blocks, underlined, type, selectedText };
 }
 
 describe("the paste underline", () => {
@@ -94,59 +112,55 @@ describe("the paste underline", () => {
   const under = (b: string) => overlap(b, index);
 
   it("underlines a pasted coach sentence, and nothing of the writer's own", () => {
-    const { p, blocks, underlined } = page();
+    const { root, p, underlined } = page();
     p.show(
       `My own opening paragraph, typed by hand.\n\nSo I asked myself: ${COACH} Then I wrote.\n`,
       "article",
     );
     p.setUnder(under);
     expect(underlined()).toEqual(["What is the one sentence you want a reader to walk away with"]);
-    // the mirror holds the block's whole text, so the underline sits under the same words
-    const ta = blocks()[1] as HTMLTextAreaElement;
-    expect((ta.nextElementSibling as HTMLElement).textContent).toBe(ta.value);
-    expect(blocks()[0]?.nextElementSibling?.textContent).toBe("");
-    expect(ta.title).toBe("these are the coach's words");
+    const span = root.querySelector<HTMLElement>(".cm-pasted");
+    expect(span?.title).toBe("these are the coach's words");
   });
 
   it("goes when the sentence is rewritten, and stays on what is left of a partial rewrite", () => {
-    const { p, blocks, underlined, type } = page();
+    const { root, p, underlined, type } = page();
     p.show(`${COACH}\n`, "article");
     p.setUnder(under);
-    const ta = blocks()[0] as HTMLTextAreaElement;
     expect(underlined()).toHaveLength(1);
-    type(ta, "What is the single line you want a reader to walk away with?");
+    type(0, "What is the single line you want a reader to walk away with?");
     expect(underlined()).toEqual(["you want a reader to walk away with"]);
-    type(ta, "Which line should stay with whoever reads this?");
+    type(0, "Which line should stay with whoever reads this?");
     expect(underlined()).toEqual([]);
-    expect(ta.hasAttribute("title")).toBe(false);
+    expect(root.querySelector(".cm-pasted")).toBeNull();
     // no rule, no underline
-    type(ta, COACH);
+    type(0, COACH);
     expect(underlined()).toHaveLength(1);
     p.setUnder(null);
     expect(underlined()).toEqual([]);
   });
 
   it("steps the caret through the underlined spans, round and round", () => {
-    const { p, blocks } = page();
+    const { root, p, blocks, selectedText } = page();
     p.show(`${COACH}\n\nMine.\n\nAgain: ${COACH}\n`, "article");
     expect(p.nextUnder()).toBe(false);
     p.setUnder(under);
     expect(p.nextUnder()).toBe(true);
-    const [first, , third] = blocks() as [HTMLTextAreaElement, HTMLTextAreaElement, HTMLTextAreaElement];
-    expect([first.selectionStart, first.selectionEnd]).toEqual([0, COACH.length - 1]);
-    expect(first.parentElement?.classList.contains("ticked")).toBe(true);
+    const [first, , third] = blocks();
+    expect(selectedText()).toBe(COACH.slice(0, -1));
+    expect(p.editor.state.selection.main.from).toBe(first?.from);
+    expect(root.querySelector(".gut.ticked")?.getAttribute("data-block")).toBe("0");
     p.nextUnder();
-    expect([third.selectionStart, third.selectionEnd]).toEqual([7, 7 + COACH.length - 1]);
-    expect(first.parentElement?.classList.contains("ticked")).toBe(false);
-    expect(third.parentElement?.classList.contains("ticked")).toBe(true);
+    expect(p.editor.state.selection.main.from).toBe((third?.from ?? 0) + 7);
+    expect(root.querySelector(".gut.ticked")?.getAttribute("data-block")).toBe("2");
     p.nextUnder();
-    expect(first.parentElement?.classList.contains("ticked")).toBe(true);
+    expect(root.querySelector(".gut.ticked")?.getAttribute("data-block")).toBe("0");
     p.clearTick();
-    expect(document.querySelector(".ticked")).toBeNull();
+    expect(root.querySelector(".gut.ticked")).toBeNull();
   });
 
   it("selects a tell's span in its block", () => {
-    const { p, blocks } = page();
+    const { root, p, selectedText } = page();
     p.show(ARTICLE, "article");
     const hit = tells(ARTICLE).hits.notXButY[0];
     expect(hit).toBeDefined();
@@ -158,9 +172,8 @@ describe("the paste underline", () => {
         hit.end,
       ),
     ).toBe(true);
-    const ta = blocks()[3] as HTMLTextAreaElement;
-    expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe("not broken, it was very confident");
-    expect(ta.parentElement?.classList.contains("ticked")).toBe(true);
+    expect(selectedText()).toBe("not broken, it was very confident");
+    expect(root.querySelector(".gut.ticked")?.getAttribute("data-block")).toBe("3");
     expect(p.select("a block that is gone", 0, 3)).toBe(false);
   });
 
@@ -169,16 +182,15 @@ describe("the paste underline", () => {
     const pasted: string[] = [];
     const { p, blocks, typed } = page((t) => pasted.push(t));
     p.show("Mine.\n", "article");
-    const ta = blocks()[0] as HTMLTextAreaElement;
     const text = `${COACH}\n\nA second pasted paragraph.`;
-    // the browser puts the text in, then the page hears of it
-    ta.value = `Mine. ${text}`;
+    const end = p.editor.state.doc.length;
+    p.editor.dispatch({ changes: { from: end, to: end, insert: " " }, selection: { anchor: end + 1 } });
     const e = new Event("paste", { bubbles: true }) as Event & { clipboardData: unknown };
-    e.clipboardData = { getData: () => text };
-    ta.dispatchEvent(e);
+    e.clipboardData = { files: [], items: [], getData: () => text };
+    p.editor.contentDOM.dispatchEvent(e);
     vi.runAllTimers();
     expect(pasted).toEqual([text]);
-    expect(blocks().map((b) => b.value)).toEqual([`Mine. ${COACH}`, "A second pasted paragraph."]);
+    expect(blocks().map((b) => b.text)).toEqual([`Mine. ${COACH}`, "A second pasted paragraph."]);
     expect(typed.at(-1)).toBe(`Mine. ${COACH}\n\nA second pasted paragraph.\n`);
     expect(p.text()).toBe(typed.at(-1));
   });

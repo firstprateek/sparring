@@ -40,7 +40,7 @@ import { type Baseline, baselineOf, type Provenance, provenance } from "@sparrin
 import { type TellKey, type Tells, tells } from "@sparring/protocol/tells";
 import { checkOutgoing } from "./actions.ts";
 import { ahp, useAhp } from "./ahp/hub.ts";
-import { ApiError, api, type BriefNote, type FileName, type Snapshot } from "./api.ts";
+import { ApiError, api, assetUrl, type BriefNote, type FileName, type Snapshot } from "./api.ts";
 import { adoptBrief, briefNotesOf, quoteMarks, renderQuotes } from "./brief.ts";
 import { CoachActions } from "./coach-actions.ts";
 import { Composer } from "./composer.ts";
@@ -189,6 +189,16 @@ els.headPublish.addEventListener("click", () => {
   });
 });
 
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
 const page = new Page(
   els.paras,
   (text) => {
@@ -198,10 +208,14 @@ const page = new Page(
   },
   {
     gutter: true,
+    toolbar: true,
     onMark: (id) => notesView.focus(id),
     onPaste: (text) => {
       if (active === "article" && !interview.visible) void checkPaste(text);
     },
+    resolveImage: (url) => assetUrl(slug, url),
+    uploadImage: async (file) => api.uploadAsset(slug, file.name, await fileToBase64(file)),
+    onImageError: (msg) => problem("image", msg),
   },
 );
 /** The phone interview's page: always the dump. */
@@ -1263,6 +1277,7 @@ function showLeaf(file: FileName): void {
   }
   els.leafHelp.textContent = LEAF_HELP[file].help;
   els.quotes.hidden = file !== "brief" || briefNotes.length === 0;
+  page.setAllowImages(file === "article");
   page.show(leaves.get(file)?.text ?? "", file, LEAF_HELP[file].placeholder);
   markPage();
   render();
@@ -1396,14 +1411,8 @@ document.addEventListener("keydown", (e) => {
     els.logBtn.focus();
   }
 });
-/** The block of the page the caret was in last, so Cmd+J comes back to it. */
-let lastBlock: HTMLTextAreaElement | null = null;
-els.paras.addEventListener("focusin", (e) => {
-  if (e.target instanceof HTMLTextAreaElement) lastBlock = e.target;
-});
 function focusPage(): void {
-  const at = lastBlock?.isConnected ? lastBlock : [...els.paras.querySelectorAll("textarea")].at(-1);
-  at?.focus();
+  page.focus();
 }
 function swapFocus(): void {
   const coach = document.querySelector(".coach");
@@ -1440,6 +1449,15 @@ new Keys(
           },
         },
         { keys: "Mod+S", what: "save a version of the page" },
+      ],
+    },
+    {
+      title: "writing on the page",
+      items: [
+        { keys: "Mod+B", what: "bold" },
+        { keys: "Mod+I", what: "italic" },
+        { keys: "Mod+E", what: "inline code" },
+        { keys: "Mod+K", what: "insert link" },
       ],
     },
     {

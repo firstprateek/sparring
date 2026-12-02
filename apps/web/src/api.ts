@@ -136,7 +136,22 @@ export const api = {
   runBackup: () => call<BackupState>("POST", "/api/backup", {}),
   stash: (slug: string, file: FileName, text: string) =>
     call<{ commit: string }>("POST", `/api/articles/${enc(slug)}/stash`, { file, text }),
+  uploadAsset: (slug: string, name: string, data_base64: string) =>
+    call<{ name: string; path: string; url: string; commit: string | null }>(
+      "POST",
+      `/api/articles/${enc(slug)}/assets`,
+      { name, data_base64 },
+    ),
 };
+
+const LOCAL_ASSET_RE = /^(?:\.\/)?assets\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:png|jpg|jpeg|webp|gif|avif))$/;
+
+/** Resolves a local `assets/<file>` markdown image path to its authenticated daemon URL, or null. */
+export function assetUrl(slug: string, relPath: string): string | null {
+  const m = LOCAL_ASSET_RE.exec(relPath.trim());
+  if (!m) return null;
+  return apiUrl(`/api/articles/${enc(slug)}/assets/${enc(m[1] as string)}`);
+}
 
 /** SHA-256 hex of the UTF-8 bytes, the same hash the daemon uses for base_sha. */
 export async function sha256(text: string): Promise<string> {

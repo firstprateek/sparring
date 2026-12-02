@@ -212,18 +212,22 @@ describe("the gutter bar", () => {
     document.body.append(root);
     const opened: string[] = [];
     const page = new Page(root, () => {}, { gutter: true, onMark: (id) => opened.push(id) });
-    page.show(PAGE, "article");
-    page.setMarks((b) =>
-      b.includes("It did not, mostly.") ? { kind: "note", id: "c02", label: "c02 unclear" } : null,
-    );
-    const bars = [...root.querySelectorAll<HTMLButtonElement>("button.mark")];
-    expect(bars).toHaveLength(1);
-    expect(bars[0]?.closest(".prow")?.querySelector("textarea")?.value).toBe(P2);
-    bars[0]?.click();
-    expect(opened).toEqual(["c02"]);
-    expect(page.find("It did not, mostly.")).toBe(1);
-    expect(page.setBlock(1, "It cost me nothing.")).toBe(true);
-    expect(root.querySelector("button.mark")).toBeNull();
-    expect(page.text()).toBe(`${P1}\n\nIt cost me nothing.\n`);
+    try {
+      page.show(PAGE, "article");
+      page.setMarks((b) =>
+        b.includes("It did not, mostly.") ? { kind: "note", id: "c02", label: "c02 unclear" } : null,
+      );
+      const bars = [...root.querySelectorAll<HTMLButtonElement>("button.mark")];
+      expect(bars).toHaveLength(1);
+      expect(bars[0]?.closest(".gut")?.getAttribute("data-block")).toBe("1");
+      bars[0]?.click();
+      expect(opened).toEqual(["c02"]);
+      expect(page.find("It did not, mostly.")).toBe(1);
+      expect(page.setBlock(1, "It cost me nothing.")).toBe(true);
+      expect(root.querySelector("button.mark")).toBeNull();
+      expect(page.text()).toBe(`${P1}\n\nIt cost me nothing.\n`);
+    } finally {
+      page.destroy();
+    }
   });
 });

@@ -9,7 +9,7 @@
 import type { BackupState } from "@sparring/protocol/backup";
 import type { CorpusEntry } from "@sparring/protocol/overlap";
 import { postMeta } from "@sparring/protocol/publish";
-import { type Articles, FILES, type FileName, HttpError, sessionUri } from "./articles.ts";
+import { type Articles, ASSET_MAX_BYTES, FILES, type FileName, HttpError, sessionUri } from "./articles.ts";
 import type { Publisher } from "./publish.ts";
 
 /** What the routes need from the coach. */
@@ -174,6 +174,40 @@ export function restHandler(
               }),
               202,
             );
+          }
+          if (parts.length === 4 && parts[3] === "assets" && m === "POST") {
+            const b = await body(req);
+            const name = b.name === undefined ? "image.png" : str(b.name, "name");
+            const raw = str(b.data_base64, "data_base64").replace(/\s+/g, "");
+            if (!raw || raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+              throw new HttpError(400, { error: "data_base64 must be valid base64" });
+            }
+            const maxChars = Math.ceil(ASSET_MAX_BYTES / 3) * 4 + 4;
+            if (raw.length > maxChars) throw new HttpError(413, { error: "image is over 10 MB" });
+            const saved = await articles.saveAsset(slug, name, Buffer.from(raw, "base64"));
+            return json(
+              {
+                ...saved,
+                url: `/api/articles/${encodeURIComponent(slug)}/assets/${encodeURIComponent(saved.name)}`,
+              },
+              201,
+            );
+          }
+          if (parts.length === 5 && parts[3] === "assets" && (m === "GET" || m === "HEAD")) {
+            const asset = await articles.readAsset(slug, parts[4] as string);
+            const etag = `"${asset.size.toString(36)}-${Math.round(asset.mtimeMs).toString(36)}"`;
+            const headers = new Headers({
+              "content-type": asset.mime,
+              "content-length": String(asset.bytes.length),
+              "cache-control": "private, no-cache",
+              "x-content-type-options": "nosniff",
+              etag,
+            });
+            const match = req.headers.get("if-none-match");
+            if (match?.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) {
+              return new Response(null, { status: 304, headers });
+            }
+            return new Response(m === "HEAD" ? null : new Uint8Array(asset.bytes), { status: 200, headers });
           }
           if (parts.length === 4 && m === "PUT" && parts[3] !== "stash") {
             const file = fileOf(parts[3] as string);

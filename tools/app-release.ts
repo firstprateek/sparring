@@ -3,7 +3,7 @@
 // Updates (apps/desktop/src-tauri/src/main.rs).
 //
 // One universal build serves every Mac. It is made for the daemon's tailnet address (`SPARRING_DAEMON_URL`, or
-// the first `.ts.net` name with a port in config.json's hosts); on the Mac mini the app finds the local daemon
+// the first `.ts.net` name with a port in config.json's hosts); on the server itself the app finds the local daemon
 // first. The files go to apps/web/public/app (gitignored), which `vite build` copies into the pages it serves,
 // and into the current dist so the release is live at once:
 //

@@ -24,7 +24,7 @@ pnpm dev
 
 ### Keeping it running and up to date
 
-On the machine that serves it, run the daemon as a launchd service, so it starts at login and again if it dies:
+On the server, run the daemon as a launchd service, so it starts at login and again if it dies:
 
 ```bash
 pnpm service install
@@ -32,13 +32,15 @@ pnpm service install
 
 `pnpm service status` says whether it runs and which web build it serves; `pnpm service uninstall` stops it. Its output goes to `~/Library/Logs/sparring-daemon.log`.
 
-To update, push to GitHub, then on that machine:
+The server (the Mac Studio) runs a copy in `~/apps/sparring`, not the checkout, and Tailscale Serve publishes it on https :7443. Merge to `main` and push, then deploy with `scripts/deploy.sh` (from the VM: `ssh mac sparring-deploy`). It insists on a clean `main` at `origin/main`, runs install, lint, typecheck, tests and the build in a staging copy (`~/apps/sparring-staging`) first, and only when they pass syncs the live copy, rebuilds, re-renders the plist, restarts the service, adds the machine's Tailscale name to `hosts` in `~/.sparring/config.json` and sets up Tailscale Serve. A failing gate never touches the running daemon. It warns when `claude_oauth_token` is missing from the config; the coach needs it.
+
+For a server that runs straight from a checkout, update with:
 
 ```bash
 pnpm ship
 ```
 
-It refuses uncommitted changes, pulls, installs, runs lint, typecheck and the tests, builds, and restarts the service. It stops at the first failure, so a failing test never reaches the running daemon. `pnpm ship --no-pull` ships what is checked out. Open pages notice the new build within a minute and offer "sparring was updated · reload"; the Room saves first, and waits if something could not be kept. The desktop app needs no update for this: it loads its pages from the daemon.
+It refuses uncommitted changes, pulls, installs, runs lint, typecheck and the tests, builds, and restarts the service. It stops at the first failure, so a failing test never reaches the running daemon. `pnpm ship --no-pull` ships what is checked out. `pnpm ship` refuses on the Mac server, whose plist points at `~/apps/sparring`. Open pages notice the new build within a minute and offer "sparring was updated · reload"; the Room saves first, and waits if something could not be kept. The desktop app needs no update for this: it loads its pages from the daemon.
 
 ### Publishing
 

@@ -1,5 +1,6 @@
-// Updates the Mac mini to what is on GitHub: `pnpm ship`. It stops at the first step that fails, so a failing
-// test never reaches the running daemon.
+// Updates a server that runs from this checkout to what is on GitHub: `pnpm ship`. The Mac server runs from
+// ~/apps/sparring and is updated with `scripts/deploy.sh` instead (from the VM: `ssh mac sparring-deploy`).
+// It stops at the first step that fails, so a failing test never reaches the running daemon.
 //
 //   1. refuse uncommitted changes (the build must be what git says it is)
 //   2. git pull --ff-only (skip with --no-pull, to ship what is already checked out)
@@ -10,7 +11,17 @@
 //
 // Open pages then show "new version · reload" in their head within a minute (apps/web/src/update.ts).
 import { spawnSync } from "node:child_process";
-import { builtBuild, LOG, logTail, REPO, servicePid, TARGET, waitForDaemon } from "./service.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { builtBuild, LOG, logTail, PLIST, REPO, servicePid, TARGET, waitForDaemon } from "./service.ts";
+
+if (existsSync(PLIST) && readFileSync(PLIST, "utf8").includes(join(homedir(), "apps", "sparring"))) {
+  console.error(
+    "the service runs from ~/apps/sparring · update it with scripts/deploy.sh (from the VM: ssh mac sparring-deploy)",
+  );
+  process.exit(1);
+}
 
 const pull = !process.argv.includes("--no-pull");
 

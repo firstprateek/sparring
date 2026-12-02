@@ -1,4 +1,4 @@
-// The daemon as a launchd service on the Mac mini: started at login (the mini logs in by itself after a
+// The daemon as a launchd service on the server (the Mac): started at login (it logs in by itself after a
 // reboot), started again if it dies, its output in ~/Library/Logs/sparring-daemon.log.
 //
 //   pnpm service install     write the plist and start the service (stop a daemon started by hand first)
@@ -6,7 +6,8 @@
 //   pnpm service status      whether it runs, which web build it serves, and the last backup
 //   pnpm service print       the plist, without installing it
 //
-// `pnpm ship` (tools/ship.ts) restarts it after an update.
+// The server is updated with `scripts/deploy.sh` (from the VM: `ssh mac sparring-deploy`), which runs from a
+// copy in ~/apps/sparring and calls `install` there, so REPO (and the plist) point at that copy.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -158,7 +159,16 @@ async function install(): Promise<void> {
   writeFileSync(PLIST, plist());
   execFileSync("plutil", ["-lint", PLIST], { stdio: "ignore" });
   if (mine !== null) spawnSync("launchctl", ["bootout", TARGET]);
-  execFileSync("launchctl", ["bootstrap", `gui/${uid}`, PLIST]);
+  // bootout is asynchronous; bootstrap can fail for a moment right after it.
+  for (let i = 0; ; i++) {
+    try {
+      execFileSync("launchctl", ["bootstrap", `gui/${uid}`, PLIST], { stdio: "pipe" });
+      break;
+    } catch (e) {
+      if (mine === null || i >= 5) throw e;
+      await Bun.sleep(1000);
+    }
+  }
   if (await waitForDaemon(mine)) {
     console.log(`running · pid ${servicePid()} · log ${LOG}`);
   } else {

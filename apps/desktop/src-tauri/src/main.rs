@@ -409,7 +409,7 @@ fn main() {
             app.manage(Zoom(Mutex::new(zoom)));
             app.manage(Updates::default());
             let menu = Menu::default(app.handle())?;
-            let change = MenuItem::with_id(app, "change-daemon", "Change Daemon…", true, None::<&str>)?;
+            let change = MenuItem::with_id(app, "change-daemon", "Change Server…", true, None::<&str>)?;
             let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
             let update = MenuItem::with_id(app, "check-update", "Check for Updates…", true, None::<&str>)?;
             if let Some(MenuItemKind::Submenu(first)) = menu.items()?.into_iter().next() {

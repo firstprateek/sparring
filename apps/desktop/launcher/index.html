@@ -9,20 +9,29 @@
   <body>
     <header class="bar" data-tauri-drag-region><svg class="mark" viewBox="-320 -260 640 520" aria-hidden="true"><path class="a" d="M-250 -190-60 0-250 190"/><path class="b" d="M250 -190 60 0 250 190"/></svg>sparring</header>
     <main>
-      <form id="connect" hidden>
-        <label for="addr" class="muted">daemon</label>
-        <div class="row">
-          <input id="addr" type="url" spellcheck="false" autocomplete="off" required />
-          <button type="submit">connect</button>
+      <p id="connecting" class="lead" role="status">Connecting to <code id="connecting-host"></code>…</p>
+      <section id="failed" hidden>
+        <h1>Can't reach Sparring</h1>
+        <p class="tried"><code id="failed-host"></code></p>
+        <p>Check that this Mac is on Tailscale and Sparring is running on the server.</p>
+        <div class="row actions">
+          <button type="button" id="retry" class="primary">Try again</button>
+          <button type="button" id="change" class="boxed">Change address</button>
+          <span id="retrying" class="retrying muted" aria-live="polite">Retrying…</span>
         </div>
-        <p id="status" class="status" role="status"></p>
+      </section>
+      <form id="connect" hidden novalidate>
+        <label for="addr" class="muted">Server address</label>
+        <div class="row">
+          <input id="addr" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="my-server.your-tailnet.ts.net:7443" />
+          <button type="submit" class="primary">Connect</button>
+        </div>
+        <p id="status" class="status" role="alert"></p>
         <p class="hint muted">
-          On the Mac running Sparring, use <code>http://127.0.0.1:7421</code>. From another device on your
-          tailnet, use your Tailscale Serve address (for example
-          <code>https://your-mac.your-tailnet.ts.net:7443</code>).
+          From another Mac: the server's Tailscale address, port 7443. On the server itself:
+          <code>127.0.0.1:7421</code>.
         </p>
       </form>
-      <p id="waiting" class="muted">connecting…</p>
     </main>
     <script src="launcher.js"></script>
   </body>

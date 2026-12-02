@@ -1,4 +1,4 @@
-// The daemon as a launchd service on the Mac mini: started at login (the mini logs in by itself after a
+// The daemon as a launchd service on the server Mac: started at login (it logs in by itself after a
 // reboot), started again if it dies, its output in ~/Library/Logs/sparring-daemon.log.
 //
 //   pnpm service install     write the plist and start the service (stop a daemon started by hand first)

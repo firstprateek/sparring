@@ -1,4 +1,4 @@
-// Updates the Mac mini to what is on GitHub: `pnpm ship`. It stops at the first step that fails, so a failing
+// Updates the server (the Mac running Sparring) to what is on GitHub: `pnpm ship`. It stops at the first step that fails, so a failing
 // test never reaches the running daemon.
 //
 //   1. refuse uncommitted changes (the build must be what git says it is)

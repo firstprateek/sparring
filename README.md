@@ -129,7 +129,7 @@ Then start the daemon: it writes a new `config.json` with a new login token, and
 
 ### Desktop app
 
-[apps/desktop](apps/desktop) is a Tauri shell around the daemon. It needs Rust (`rustup`). Its launcher page asks for the daemon's address and then loads the daemon's own pages, so the app is the web client in its own window. On the machine that runs the daemon it reads the token from `~/.sparring/config.json` and skips the login form. **Sparring → Change Daemon…** goes back to the launcher.
+[apps/desktop](apps/desktop) is a Tauri shell around the daemon. It needs Rust (`rustup`). Its launcher page asks for the daemon's address and then loads the daemon's own pages, so the app is the web client in its own window. On the machine that runs the daemon it reads the token from `~/.sparring/config.json` and skips the login form. **Sparring → Change Server…** goes back to the launcher.
 
 ```bash
 pnpm --filter @sparring/desktop build

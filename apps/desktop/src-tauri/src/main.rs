@@ -1,6 +1,6 @@
 // Sparring desktop: a window onto the daemon. The bundled launcher page picks the daemon's address and then
 // the window loads the daemon's own pages, so the desktop app is the web app with the same login cookie.
-// On the Mac mini itself the launcher reads the token from ~/.sparring/config.json, so there is no login step.
+// On the server itself the launcher reads the token from ~/.sparring/config.json, so there is no login step.
 // Elsewhere, build with SPARRING_DAEMON_URL set to the daemon's tailnet address and log in once with the token.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -34,7 +34,7 @@ fn local_daemon() -> Option<LocalDaemon> {
 }
 
 /// The daemon address this build was made for, from `SPARRING_DAEMON_URL` at build time, so a laptop build
-/// opens straight onto the Mac mini's tailnet address. A saved address and the local daemon come first.
+/// opens straight onto the server's tailnet address. A saved address and the local daemon come first.
 #[tauri::command]
 fn default_daemon() -> Option<&'static str> {
     option_env!("SPARRING_DAEMON_URL").filter(|s| !s.is_empty())
@@ -409,7 +409,7 @@ fn main() {
             app.manage(Zoom(Mutex::new(zoom)));
             app.manage(Updates::default());
             let menu = Menu::default(app.handle())?;
-            let change = MenuItem::with_id(app, "change-daemon", "Change Daemon…", true, None::<&str>)?;
+            let change = MenuItem::with_id(app, "change-daemon", "Change Server…", true, None::<&str>)?;
             let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
             let update = MenuItem::with_id(app, "check-update", "Check for Updates…", true, None::<&str>)?;
             if let Some(MenuItemKind::Submenu(first)) = menu.items()?.into_iter().next() {
